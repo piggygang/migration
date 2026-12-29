@@ -1,0 +1,284 @@
+{
+  "address": "AYVJWuQihyX3rEqMhisGZY27dFB6bD3MSY2uttRobDpM",
+  "metadata": {
+    "name": "piggy_swap",
+    "version": "0.1.0",
+    "spec": "0.1.0",
+    "description": "Piggy Gang swaps: burns two Piggy SOL Gang and creates one Piggy Gang",
+    "repository": "https://github.com/piggygang/piggy-swap"
+  },
+  "instructions": [
+    {
+      "name": "swap",
+      "docs": [
+        "Burns the holder's two Piggy SOL Gang, numbers `burn_number` and",
+        "`upgrade_number`, and creates one Piggy Gang named after the second,",
+        "with that piggy's new art, which the holder owns. All of it or none.",
+        "",
+        "`nonce` picks the new piggy's address, which a caller draws at random:",
+        "an address that somebody sent lamports to can't be created at, and",
+        "another nonce is another address."
+      ],
+      "discriminator": [
+        248,
+        198,
+        158,
+        145,
+        225,
+        117,
+        135,
+        200
+      ],
+      "accounts": [
+        {
+          "name": "holder",
+          "docs": [
+            "The holder of both piggies, and the only signer (C1). It pays for the",
+            "new piggy, owns it, and gets the rent of the accounts that the burns",
+            "close."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "burn_mint",
+          "docs": [
+            "The mint of the piggy that is burned and gets no new art."
+          ],
+          "writable": true
+        },
+        {
+          "name": "burn_token",
+          "docs": [
+            "The holder's token account for that mint, which holds the piggy (C5)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "burn_metadata",
+          "docs": [
+            "Token Metadata's account for that mint."
+          ],
+          "writable": true
+        },
+        {
+          "name": "burn_edition",
+          "docs": [
+            "That mint's master edition."
+          ],
+          "writable": true
+        },
+        {
+          "name": "burn_collection_metadata",
+          "docs": [
+            "The metadata of the collection that the burned piggy is verified",
+            "into. Token Metadata asks for it for a piggy that is verified, and",
+            "ignores it for one that isn't."
+          ],
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "upgrade_mint",
+          "docs": [
+            "The mint of the piggy that is upgraded: burned too, and the one whose",
+            "number and new art the new piggy gets."
+          ],
+          "writable": true
+        },
+        {
+          "name": "upgrade_token",
+          "docs": [
+            "The holder's token account for that mint, which holds the piggy (C5)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "upgrade_metadata",
+          "docs": [
+            "Token Metadata's account for that mint."
+          ],
+          "writable": true
+        },
+        {
+          "name": "upgrade_edition",
+          "docs": [
+            "That mint's master edition."
+          ],
+          "writable": true
+        },
+        {
+          "name": "upgrade_collection_metadata",
+          "docs": [
+            "The metadata of the collection that the upgraded piggy is verified",
+            "into, as for the burned one."
+          ],
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "collection",
+          "docs": [
+            "Piggy Gang's collection, which the new piggy is created in (C6)."
+          ],
+          "writable": true,
+          "address": "J3nHgSDJj6CPj2ypuDWNuvuiYii965RcSmFAPQVDWA18"
+        },
+        {
+          "name": "delegate",
+          "docs": [
+            "The collection's update delegate while swaps are open: the address",
+            "that only this program signs for, and only to create the new piggy."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  108,
+                  101,
+                  103,
+                  97,
+                  116,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "asset",
+          "docs": [
+            "The new piggy's address, which the upgraded piggy's mint and the",
+            "nonce decide."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  115,
+                  115,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "upgrade_mint"
+              },
+              {
+                "kind": "arg",
+                "path": "nonce"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mpl_core_program",
+          "address": "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d"
+        },
+        {
+          "name": "token_metadata_program",
+          "address": "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "sysvar_instructions",
+          "docs": [
+            "The Instructions sysvar, which Token Metadata's burn takes."
+          ],
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "burn_number",
+          "type": "u16"
+        },
+        {
+          "name": "upgrade_number",
+          "type": "u16"
+        },
+        {
+          "name": "nonce",
+          "type": "u64"
+        }
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "NumberOutOfRange",
+      "msg": "A piggy's number is 1 to 10,000"
+    },
+    {
+      "code": 6001,
+      "name": "SamePiggy",
+      "msg": "The piggy to burn and the piggy to upgrade are the same one"
+    },
+    {
+      "code": 6002,
+      "name": "WrongMint",
+      "msg": "The mint isn't the Piggy SOL Gang with that number"
+    },
+    {
+      "code": 6003,
+      "name": "NoArt",
+      "msg": "The piggy to upgrade has no new art: it can only be the one that is burned"
+    },
+    {
+      "code": 6004,
+      "name": "NotTheHolders",
+      "msg": "The token account isn't the holder's"
+    },
+    {
+      "code": 6005,
+      "name": "TokenOfAnotherMint",
+      "msg": "The token account isn't for the piggy's mint"
+    },
+    {
+      "code": 6006,
+      "name": "NotOneToken",
+      "msg": "The token account doesn't hold exactly one token"
+    },
+    {
+      "code": 6007,
+      "name": "WrongCollection",
+      "msg": "The collection isn't Piggy Gang's"
+    }
+  ],
+  "constants": [
+    {
+      "name": "ASSET_SEED",
+      "docs": [
+        "The first seed of a new piggy's address. The mint of the piggy that is",
+        "upgraded and the swap's nonce follow it."
+      ],
+      "type": "bytes",
+      "value": "[97, 115, 115, 101, 116]"
+    },
+    {
+      "name": "DELEGATE_SEED",
+      "docs": [
+        "The seed of the delegate: the one address that the collection's root names",
+        "as an update delegate, and that only this program signs for. It signs the",
+        "creation of a new piggy and nothing else."
+      ],
+      "type": "bytes",
+      "value": "[100, 101, 108, 101, 103, 97, 116, 101]"
+    }
+  ]
+}

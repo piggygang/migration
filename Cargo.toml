@@ -1,0 +1,73 @@
+[workspace]
+members = ["programs/*"]
+# Its own workspace: `cargo build-sbf` builds every member for SBF, and an
+# off-chain tool like scripts/table doesn't compile there.
+exclude = ["scripts/table"]
+# Resolver 3 prefers dependency versions that build with `rust-version`.
+resolver = "3"
+
+[workspace.package]
+license = "MIT"
+edition = "2021"
+rust-version = "1.95"
+
+# Read by `cargo build-sbf` on every build path (anchor, solana-verify's Docker
+# image), so the platform-tools version is the same everywhere. Anchor 1.2.2
+# passes v1.57 explicitly; Agave 4.1.2's cargo-build-sbf would default to v1.54.
+[workspace.metadata.solana]
+tools-version = "v1.57"
+
+# solana-verify picks its build image from this. Keep it equal to
+# `solana_version` in Anchor.toml.
+[workspace.metadata.cli]
+solana = "4.1.2"
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
+# Neither the program nor its tests has unsafe code. Anchor's macros have
+# their own, which this doesn't reach.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+# The pedantic group, for the program's code: the test code allows it
+# (src/lib.rs, tests/integration/main.rs). Four of its lints don't fit an
+# Anchor program, and are allowed below.
+pedantic = { level = "warn", priority = -1 }
+# Anchor hands every handler its `Context`, and its arguments, by value.
+needless_pass_by_value = "allow"
+# The instruction's errors are `SwapError`s, which docs/swap.md lists.
+missing_errors_doc = "allow"
+# Most of the program's functions are called for what they return.
+must_use_candidate = "allow"
+# The docs are prose, and many of them are the IDL's: Token Metadata and
+# mpl-core are names there, as in the documents.
+doc_markdown = "allow"
+# A panic aborts the transaction with an opaque error: return an error code.
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+# So would arithmetic that overflows, with `overflow-checks`, and an index
+# out of bounds: the program checks its arithmetic, each time on purpose, and
+# reads with `get`.
+arithmetic_side_effects = "warn"
+indexing_slicing = "warn"
+# A match on an enum names each variant, those of another crate's included: a
+# newer crate's new variant then fails the build until the program decides
+# what it means.
+wildcard_enum_match_arm = "warn"
+# Lossy `as` casts are a classic source of on-chain bugs.
+cast_possible_truncation = "warn"
+cast_possible_wrap = "warn"
+cast_sign_loss = "warn"
+# SBF emulates floats in software: slow, and rounding is easy to get wrong.
+float_arithmetic = "warn"
+
+[profile.release]
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
+
+[profile.release.build-override]
+opt-level = 3
+incremental = false
+codegen-units = 1

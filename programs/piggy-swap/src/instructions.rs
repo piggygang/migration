@@ -1,0 +1,5 @@
+pub mod swap;
+
+// Glob re-exports: `#[program]` needs each accounts struct's generated
+// `__client_accounts_*` module at the crate root.
+pub use swap::*;
