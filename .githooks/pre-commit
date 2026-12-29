@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Scans what is about to be committed for secrets, with .gitleaks.toml. CI runs
+# the same scan, but only once the commit is pushed, and by then a real key has
+# to be rotated. Turn it on once per clone, for all of its worktrees:
+#
+#   git config core.hooksPath .githooks
+set -euo pipefail
+
+if ! command -v gitleaks >/dev/null; then
+  echo "pre-commit: gitleaks isn't installed, so nothing was scanned: brew install gitleaks" >&2
+  exit 1
+fi
+exec gitleaks git --pre-commit --staged --no-banner --redact --verbose

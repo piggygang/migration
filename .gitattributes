@@ -1,0 +1,5 @@
+# The mint table as the program is built with it: bytes, which no merge joins.
+programs/migration/table/*.bin binary
+# The same table as text, which scripts/table writes: 10,000 lines that a
+# pull request's diff folds.
+programs/migration/table/*.csv linguist-generated
