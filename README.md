@@ -158,6 +158,12 @@ Both scripts take `MAINNET_RPC_URL`. The URL can carry an API key, so neither pr
 
 CI runs on the organization's own [RunsOn](https://runs-on.com) runners: each job gets an EC2 instance of its own. A pull request from a fork, and a copy of the repository under another owner, get GitHub's runner. `check` starts with the organization's [runner policy](https://github.com/piggygang/.github/tree/main/actions/runner-policy), which fails a job that could get any other runner, and says how to go back to GitHub's runners in an outage. No CI job takes a secret, and none deploys or signs.
 
+### Code scanning
+
+[`.github/workflows/codeql.yml`](.github/workflows/codeql.yml) runs CodeQL on every pull request, on `main` and once a week, for the Rust code and the workflows, on the same runners as CI.
+
+**GitHub's default setup has to stay off** (Settings, Advanced Security, CodeQL analysis), because it can't use those runners. While it is on, GitHub refuses what the workflow uploads, and its jobs fail with a message that says so. The organization's recommended security settings turn it on, so don't apply them here. To go back to it, switch it on, which disables the workflow, and delete `codeql.yml` once its first scan has passed for both languages.
+
 ## Verified build
 
 ```sh
