@@ -139,6 +139,8 @@ The tests run against mainnet's own programs and accounts, in `programs/piggy-sw
 
 `scripts/dump-fixtures.sh` reads all of it from mainnet again, pins the programs it found, and rewrites the fixtures' README. Rerun it when mpl-core ships an upgrade, which fails the fetch, or when the collection or its root changes. It only reads.
 
+Both scripts take `MAINNET_RPC_URL`. The URL can carry an API key, so neither prints it: a failed call is named without its arguments, and the Solana CLI's own message comes with every URL taken out.
+
 ## CI
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request and on `main`:
@@ -179,7 +181,7 @@ Before the outside review freezes a commit, the mainnet program's own key takes 
 
 1. Put the key's address in `declare_id!` in `cluster.rs`. The key itself stays out of the repository.
 2. `anchor build --ignore-keys`, and copy the IDL.
-3. Take out the test that holds the address to the placeholder, `interface::the_declared_address_has_no_key`.
+3. Take out the test that holds the address to the placeholder, `interface::the_declared_address_has_no_key`, and its name in [docs/tests.md](docs/tests.md): that page names every test of the suite, and the suite fails on a name that no test has.
 
 Anchor refuses every call to a build that runs at another address than its own, so a build for one cluster does nothing on another.
 

@@ -28,7 +28,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - In `scripts/table`, its own workspace: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`, and `cargo run --locked -- check`, which reads no network. `cargo run -- chain` and `cargo run -- build …` read mainnet and the indexer, so run them only when asked (docs/table.md).
 - `cargo audit --file <lockfile>`, from the root, where `.cargo/audit.toml` is, for `Cargo.lock` and `scripts/table/Cargo.lock`. It fetches the advisory database, so it needs network access.
 - `scripts/licenses.sh`: every dependency's license against `deny.toml`, on both workspaces. Needs `jq` and cargo-deny.
-- `scripts/dump-fixtures.sh` refreshes the mainnet fixtures, programs and accounts, and pins the programs it dumped. It needs network access, so run it only when asked.
+- `scripts/dump-fixtures.sh` refreshes the mainnet fixtures, programs and accounts, and pins the programs it dumped. It needs network access, so run it only when asked. It and `scripts/fetch-programs.sh` call the Solana CLI only through `rpc`, which prints the CLI's messages with every URL taken out: the RPC URL can carry an API key, and the `scripts` tests run both against a CLI that fails. The table tool takes an endpoint only as an `Endpoint`, which is `https` or this machine's own.
 - `scripts/test-secret-scan.sh`: `.gitleaks.toml` still finds a Solana key in each form. Needs gitleaks.
 - `solana-verify build --library-name piggy_swap --arch v3`: the verified build, in Docker. It writes `target/deploy/piggy_swap.so` over the Anchor build's.
 
