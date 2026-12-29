@@ -26,19 +26,24 @@ env:
   # Anchor never waits for interactive input.
   NO_DNA: "1"
 
-# Every job runs on GitHub's runner (README, "Runners"). No job gets a
-# secret, and none ever should: nothing here deploys or signs. Keep the names
-# `check` and `verifiable`: branch protection is meant to require them.
+# Every job runs on a runner of the organization's own, and a fork's pull
+# request on GitHub's (README, "Runners"). No job gets a secret, and none ever
+# should: nothing here deploys or signs. Keep the names `check` and
+# `verifiable`: branch protection is meant to require them.
 jobs:
   check:
     # Its last step runs the suite against the verifiable build.
     needs: verifiable
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.repository_owner != 'piggygang' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || format('runs-on={0}/runner=2cpu-linux-x64/volume=60gb', github.run_id) }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      # Fails when a job of any workflow could get a runner it shouldn't have.
+      # An exception would be in .github/runner-policy.toml, with its reason.
+      - uses: piggygang/.github/actions/runner-policy@5c8e215e89b3b5d0ab6b6effa29ff88f5b3294f7
 
       - name: Toolchain pins agree
         run: |
@@ -127,7 +132,7 @@ jobs:
   # (docs/table.md): its own workspace. Its tests hold the bytes that the
   # program is built with to the CSV, and need no network.
   table:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.repository_owner != 'piggygang' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || format('runs-on={0}/runner=2cpu-linux-x64/volume=60gb', github.run_id) }}
     timeout-minutes: 15
     defaults:
       run:
@@ -153,7 +158,7 @@ jobs:
   # database is the day's, so a new advisory can fail a pull request that
   # changed nothing: update the crate, or ignore the advisory with its reason.
   audit:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.repository_owner != 'piggygang' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || format('runs-on={0}/runner=2cpu-linux-x64/volume=60gb', github.run_id) }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -180,7 +185,7 @@ jobs:
   # workspaces. A dependency under another license, or under none, fails the
   # job: replace it, or allow its license in deny.toml with the reason.
   licenses:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.repository_owner != 'piggygang' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || format('runs-on={0}/runner=2cpu-linux-x64/volume=60gb', github.run_id) }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -201,7 +206,7 @@ jobs:
   # of that commit on a cluster. Anyone gets the same hash from the same
   # commit: `solana-verify build --library-name migration --arch v3`.
   verifiable:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.repository_owner != 'piggygang' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || format('runs-on={0}/runner=2cpu-linux-x64/volume=60gb', github.run_id) }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -246,7 +251,7 @@ jobs:
   # one's list of allowed actions, so this runs the released binary, held to
   # its checksum.
   secrets:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.repository_owner != 'piggygang' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || format('runs-on={0}/runner=2cpu-linux-x64/volume=60gb', github.run_id) }}
     timeout-minutes: 5
     env:
       GITLEAKS_VERSION: 8.30.1
