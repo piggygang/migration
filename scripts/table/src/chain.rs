@@ -36,13 +36,73 @@ const MINT_SUPPLY_AT: usize = 36;
 const COLLECTION: &str = "piggy-sol-gang";
 const PAGE: usize = 100;
 
-/// Runs `curl` for `url`, with `body` as a JSON POST or as a GET without
-/// one, and reads the answer as JSON. An error never names the URL, which
+/// An endpoint that the tool reads: its URL, which can carry an API key and
+/// is never printed, and the one protocol that curl may use for it.
+pub struct Endpoint {
+    url: String,
+    protocol: &'static str,
+}
+
+impl Endpoint {
+    /// `url`, once it is one that the tool may send a key to, and whose
+    /// answers it may build a table from: `https`, or plain `http` to this
+    /// machine alone, where a local validator or a tunnel listens. Anything
+    /// else is refused, in words that don't name the URL.
+    pub fn new(url: &str) -> Result<Self> {
+        let Some((scheme, rest)) = url.split_once("://") else {
+            return Err("the endpoint has to be an https URL".into());
+        };
+        let protocol = match scheme.to_ascii_lowercase().as_str() {
+            "https" => "=https",
+            "http" if is_this_machine(rest) => "=http",
+            "http" => {
+                return Err("plain http is for a node on this machine alone: any other \
+                            endpoint has to be https, or its key and its answers cross \
+                            the network in the clear"
+                    .into())
+            }
+            _ => return Err("the endpoint has to be an https URL".into()),
+        };
+        Ok(Self {
+            url: url.to_owned(),
+            protocol,
+        })
+    }
+}
+
+/// Whether what follows `http://` names this machine and nothing else:
+/// `localhost`, `127.0.0.1` or `[::1]`, with a port or without one. A user
+/// before the host, which could hide another host behind such a name, makes
+/// it another host's.
+fn is_this_machine(rest: &str) -> bool {
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // `[::1]` has colons of its own.
+    let (host, port) = if let Some(port) = authority.strip_prefix("[::1]") {
+        ("[::1]", port)
+    } else {
+        let host = authority.split(':').next().unwrap_or_default();
+        (host, authority.get(host.len()..).unwrap_or_default())
+    };
+    let port_is_one = port.is_empty()
+        || port.strip_prefix(':').is_some_and(|digits| {
+            !digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_digit())
+        });
+    port_is_one
+        && matches!(
+            host.to_ascii_lowercase().as_str(),
+            "localhost" | "127.0.0.1" | "[::1]"
+        )
+}
+
+/// Runs `curl` for `url`, a URL of `endpoint`, with `body` as a JSON POST or
+/// as a GET without one, and reads the answer as JSON. curl gets the
+/// endpoint's one protocol and no other. An error never names the URL, which
 /// can carry an API key.
-fn curl(url: &str, body: Option<&Value>) -> Result<Value> {
+fn curl(endpoint: &Endpoint, url: &str, body: Option<&Value>) -> Result<Value> {
     let mut command = Command::new("curl");
     command
         .args(["--silent", "--fail", "--max-time", "60"])
+        .args(["--proto", endpoint.protocol])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -90,13 +150,13 @@ pub struct Account {
 
 /// A mainnet RPC node.
 pub struct Rpc {
-    url: String,
+    endpoint: Endpoint,
 }
 
 impl Rpc {
-    /// The node at `url`, once it has said that it serves mainnet.
-    pub fn mainnet(url: String) -> Result<Self> {
-        let rpc = Self { url };
+    /// The node at `endpoint`, once it has said that it serves mainnet.
+    pub fn mainnet(endpoint: Endpoint) -> Result<Self> {
+        let rpc = Self { endpoint };
         let genesis = rpc.call("getGenesisHash", &json!([]))?;
         if genesis.as_str() != Some(MAINNET_GENESIS_HASH) {
             return Err("the RPC node doesn't serve mainnet".into());
@@ -107,7 +167,7 @@ impl Rpc {
     fn call(&self, method: &str, params: &Value) -> Result<Value> {
         let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
         retried(method, || {
-            let mut response = curl(&self.url, Some(&request))?;
+            let mut response = curl(&self.endpoint, &self.endpoint.url, Some(&request))?;
             match response.get_mut("result") {
                 Some(result) => Ok(result.take()),
                 None => Err(format!("the node answered {}", response["error"]).into()),
@@ -257,9 +317,9 @@ pub struct Indexed {
     pub burned: bool,
 }
 
-/// Every Piggy SOL Gang that the indexer at `base` lists, by its mint.
-pub fn indexed(base: &str) -> Result<BTreeMap<Pubkey, Indexed>> {
-    let base = base.trim_end_matches('/');
+/// Every Piggy SOL Gang that the indexer at `endpoint` lists, by its mint.
+pub fn indexed(endpoint: &Endpoint) -> Result<BTreeMap<Pubkey, Indexed>> {
+    let base = endpoint.url.trim_end_matches('/');
     let mut piggies = BTreeMap::new();
     let mut cursor: Option<String> = None;
     loop {
@@ -268,7 +328,7 @@ pub fn indexed(base: &str) -> Result<BTreeMap<Pubkey, Indexed>> {
             url.push_str("&cursor=");
             url.push_str(cursor);
         }
-        let page = retried("the indexer's list", || curl(&url, None))?;
+        let page = retried("the indexer's list", || curl(endpoint, &url, None))?;
         let rows = page["data"]
             .as_array()
             .ok_or("the indexer listed no data")?;
@@ -298,5 +358,102 @@ pub fn indexed(base: &str) -> Result<BTreeMap<Pubkey, Indexed>> {
                 .to_owned(),
         );
         sleep(PAUSE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tool sends an endpoint its key, and builds a table from what the
+    /// endpoint answers: both cross the network, so the endpoint is https.
+    /// Plain http is for this machine alone.
+    #[test]
+    fn an_endpoint_is_https_or_this_machines_own() {
+        for (url, protocol) in [
+            ("https://api.mainnet-beta.solana.com", "=https"),
+            (
+                "https://rpc.example.com/v2?api-key=the-secret-key",
+                "=https",
+            ),
+            ("HTTPS://rpc.example.com", "=https"),
+            // An https URL is the host's own business, whatever it is.
+            ("https://localhost:8899", "=https"),
+            ("http://localhost:8899", "=http"),
+            ("http://localhost", "=http"),
+            ("http://LocalHost:8899/", "=http"),
+            ("http://127.0.0.1:8899", "=http"),
+            ("http://127.0.0.1/v1?x=1", "=http"),
+            ("http://[::1]:8899", "=http"),
+            ("http://[::1]", "=http"),
+        ] {
+            let endpoint = Endpoint::new(url).unwrap_or_else(|err| panic!("{url}: {err}"));
+            assert_eq!(endpoint.protocol, protocol, "{url}");
+            assert_eq!(endpoint.url, url);
+        }
+    }
+
+    #[test]
+    fn a_remote_endpoint_in_the_clear_is_refused_without_its_url() {
+        for url in [
+            "http://rpc.example.com/v2?api-key=the-secret-key",
+            "http://api.mainnet-beta.solana.com",
+            // Names that only start like this machine's.
+            "http://localhost.example.com",
+            "http://127.0.0.1.example.com",
+            "http://127.0.0.2:8899",
+            "http://[::2]:8899",
+            "http://[::1]example.com",
+            // A user before the host hides the host.
+            "http://localhost@example.com/",
+            "http://localhost:8899@example.com/",
+            "http://user:the-secret-key@localhost:8899",
+            // A port that isn't one.
+            "http://localhost:",
+            "http://localhost:88x99",
+            // No scheme, and schemes that aren't the web's.
+            "rpc.example.com",
+            "localhost:8899",
+            "ftp://rpc.example.com",
+            "file:///etc/passwd",
+            "ws://localhost:8900",
+            "",
+        ] {
+            let error = match Endpoint::new(url) {
+                Ok(_) => panic!("`{url}` was taken"),
+                Err(error) => error.to_string(),
+            };
+            // The refusal names neither the URL nor anything of it.
+            for part in [
+                "example.com",
+                "the-secret-key",
+                "solana.com",
+                "8899",
+                "passwd",
+            ] {
+                assert!(!error.contains(part), "`{part}` in `{error}`");
+            }
+        }
+    }
+
+    /// curl gets the endpoint's protocol and no other: an `https` endpoint
+    /// that answers in plain http, or any other way, is curl's to refuse.
+    #[test]
+    fn curl_is_held_to_the_endpoints_protocol() {
+        // Nothing listens at the endpoint: the call fails, and its error has
+        // none of the URL.
+        let endpoint = Endpoint::new("http://127.0.0.1:9/?api-key=the-secret-key").unwrap();
+        let error = curl(&endpoint, &endpoint.url, None)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("curl failed"), "{error}");
+        assert!(!error.contains("the-secret-key") && !error.contains("127.0.0.1"));
+        // A URL of another protocol than the endpoint's is refused by curl
+        // itself, before it connects: status 1, an unsupported protocol.
+        let endpoint = Endpoint::new("https://rpc.example.invalid").unwrap();
+        let error = curl(&endpoint, "http://127.0.0.1:9/", None)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("exit status: 1"), "{error}");
     }
 }

@@ -68,13 +68,15 @@ cargo run -- chain --indexer https://api.indexer.piggygang.net --list
 
 `chain` reads 20,000 accounts in 200 calls, which the public endpoint takes in about two minutes. `MAINNET_RPC_URL`, or `--rpc`, names another endpoint. With `--indexer` it also holds every row's number to the indexer's, a burned piggy's included, and `--list` names the piggies of each small group, such as the live ones without art. Neither command sends anything.
 
+An endpoint is an `https` URL: its key and its answers cross the network, and a table is built from the answers. Plain `http` is taken for this machine alone, `localhost`, `127.0.0.1` or `[::1]`. The tool never prints an endpoint's URL, which can carry an API key.
+
 `cargo test` there holds the bytes to the CSV too, so CI does on every pull request. The program's own tests pin the two hashes, and its build fails on a file that isn't 420,000 bytes.
 
 ## 6. Changing it
 
 A table only changes in a pull request that says why, with all of these together:
 
-1. `cargo run -- build --mint-list <file> --mint-map <file>` in `scripts/table`, with both source files, which writes the CSV and the bytes and prints the hashes.
+1. `cargo run -- build --mint-list <file> --mint-map <file>` in `scripts/table`, with both source files, which writes the CSV and the bytes and prints the hashes. Each source is read once, so the hash it prints for a source is of the bytes the table was built from.
 2. The two pinned hashes in `programs/piggy-swap/src/table.rs`, and the figures on this page.
 3. The art hash in the app, if the art of any mint changed.
 

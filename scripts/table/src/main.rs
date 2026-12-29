@@ -7,7 +7,7 @@ mod chain;
 mod table;
 
 use {
-    chain::{Piggy, Rpc},
+    chain::{Endpoint, Piggy, Rpc},
     solana_pubkey::Pubkey,
     std::{
         collections::BTreeMap,
@@ -42,6 +42,9 @@ The swap program's mint table.
   --rpc <url>      A mainnet RPC node [$MAINNET_RPC_URL, or the public endpoint].
                    Never printed, since it can carry an API key.
   --indexer <url>  The PiggyGang indexer [build: https://api.indexer.piggygang.net]
+
+An endpoint is an https URL. Plain http is taken for this machine alone:
+localhost, 127.0.0.1 or [::1].
 ";
 
 const PUBLIC_RPC: &str = "https://api.mainnet-beta.solana.com";
@@ -105,7 +108,7 @@ impl Args {
             .map(str::to_owned)
             .or_else(|| std::env::var("MAINNET_RPC_URL").ok())
             .unwrap_or_else(|| PUBLIC_RPC.to_owned());
-        Rpc::mainnet(url)
+        Rpc::mainnet(Endpoint::new(&url)?)
     }
 }
 
@@ -163,6 +166,9 @@ fn check(args: &Args) -> Result<()> {
 
 fn chain(args: &Args) -> Result<()> {
     let table = committed(&args.dir())?;
+    // Before the scan, which takes minutes: an endpoint that isn't one fails
+    // here.
+    let index_api = args.get("--indexer").map(Endpoint::new).transpose()?;
     let rpc = args.rpc()?;
     let slot = rpc.finalized_slot()?;
     let mints: Vec<Pubkey> = table.rows().iter().map(|row| row.mint).collect();
@@ -177,8 +183,8 @@ fn chain(args: &Args) -> Result<()> {
             }
         }
     }
-    if let Some(indexer) = args.get("--indexer") {
-        let indexed = chain::indexed(indexer)?;
+    if let Some(index_api) = &index_api {
+        let indexed = chain::indexed(index_api)?;
         if indexed.len() != mints.len() {
             return Err(format!("the indexer lists {} piggies", indexed.len()).into());
         }
@@ -213,17 +219,21 @@ fn chain(args: &Args) -> Result<()> {
 }
 
 fn build(args: &Args) -> Result<()> {
-    let (mint_list, mint_map) = (args.required("--mint-list")?, args.required("--mint-map")?);
-    let mints = read_mint_list(mint_list)?;
-    let art_of = read_mint_map(mint_map)?;
+    // Each source is read once: the table is built from these bytes, and
+    // the hashes that the run reports are theirs.
+    let mint_list = Source::read(args.required("--mint-list")?)?;
+    let mint_map = Source::read(args.required("--mint-map")?)?;
+    let mints = parse_mint_list(&mint_list.bytes)?;
+    let art_of = parse_mint_map(&mint_map.bytes)?;
     if let Some(stranger) = art_of.keys().find(|mint| !mints.contains(mint)) {
         return Err(format!("the mint map has {stranger}, which the mint list doesn't").into());
     }
 
+    let index_api = Endpoint::new(args.get("--indexer").unwrap_or(INDEXER))?;
     let rpc = args.rpc()?;
     let slot = rpc.finalized_slot()?;
     let piggies = chain::piggies(&rpc, &mints, slot)?;
-    let indexed = chain::indexed(args.get("--indexer").unwrap_or(INDEXER))?;
+    let indexed = chain::indexed(&index_api)?;
     if indexed.len() != mints.len() {
         return Err(format!("the indexer lists {} piggies", indexed.len()).into());
     }
@@ -273,8 +283,8 @@ fn build(args: &Args) -> Result<()> {
     std::fs::write(dir.join("mainnet.csv"), table.to_csv())?;
     std::fs::write(dir.join("mainnet.bin"), table.to_bytes())?;
 
-    println!("mint list sha256:   {}", file_sha256(mint_list)?);
-    println!("mint map sha256:    {}", file_sha256(mint_map)?);
+    println!("mint list sha256:   {}", mint_list.sha256);
+    println!("mint map sha256:    {}", mint_map.sha256);
     report_of(&table, &ordered, slot, args.list);
     print_hashes(&table);
     println!("wrote mainnet.csv and mainnet.bin to {}", dir.display());
@@ -351,11 +361,27 @@ fn report_of(table: &Table, piggies: &[&Piggy], slot: u64, list: bool) {
     }
 }
 
+/// A source file of the table: its bytes as one read found them, and their
+/// SHA-256. The table is built from these bytes, so the hash is of what the
+/// table was built from, whatever becomes of the file meanwhile.
+struct Source {
+    bytes: Vec<u8>,
+    sha256: String,
+}
+
+impl Source {
+    fn read(path: &str) -> Result<Self> {
+        let bytes = std::fs::read(path).map_err(|err| format!("reading {path}: {err}"))?;
+        let sha256 = hex(&solana_sha256_hasher::hash(&bytes).to_bytes());
+        Ok(Self { bytes, sha256 })
+    }
+}
+
 /// The indexer's mint list: a JSON array of the 10,000 mints.
-fn read_mint_list(path: &str) -> Result<Vec<Pubkey>> {
-    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+fn parse_mint_list(bytes: &[u8]) -> Result<Vec<Pubkey>> {
+    let json: serde_json::Value = serde_json::from_slice(bytes)?;
     json.as_array()
-        .ok_or_else(|| format!("{path} isn't a JSON array"))?
+        .ok_or("the mint list isn't a JSON array")?
         .iter()
         .map(|mint| {
             let mint = mint.as_str().ok_or("a mint that isn't a string")?;
@@ -365,10 +391,10 @@ fn read_mint_list(path: &str) -> Result<Vec<Pubkey>> {
 }
 
 /// The app's mint map: a JSON object of a mint to its art id.
-fn read_mint_map(path: &str) -> Result<BTreeMap<Pubkey, Art>> {
-    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+fn parse_mint_map(bytes: &[u8]) -> Result<BTreeMap<Pubkey, Art>> {
+    let json: serde_json::Value = serde_json::from_slice(bytes)?;
     json.as_object()
-        .ok_or_else(|| format!("{path} isn't a JSON object"))?
+        .ok_or("the mint map isn't a JSON object")?
         .iter()
         .map(|(mint, art)| {
             let art = art.as_str().ok_or("an art id that isn't a string")?;
@@ -376,12 +402,6 @@ fn read_mint_map(path: &str) -> Result<BTreeMap<Pubkey, Art>> {
             Ok((mint, parse_art(art)?))
         })
         .collect()
-}
-
-fn file_sha256(path: &str) -> Result<String> {
-    Ok(hex(
-        &solana_sha256_hasher::hash(&std::fs::read(path)?).to_bytes()
-    ))
 }
 
 #[cfg(test)]
@@ -398,6 +418,46 @@ mod tests {
         // same file.
         let csv = std::fs::read_to_string(dir.join("mainnet.csv")).unwrap();
         assert_eq!(table.to_csv(), csv);
+    }
+
+    /// The hash that a build reports is of the bytes the table was built
+    /// from: a source is read once, and a file that changes during the scan
+    /// of mainnet changes neither.
+    #[test]
+    fn a_sources_hash_is_of_the_bytes_it_was_parsed_from() {
+        let mint = Pubkey::new_from_array([7; 32]);
+        let path = std::env::temp_dir().join(format!("piggy-swap-source-{}", std::process::id()));
+        let read = format!("[\"{mint}\"]");
+        std::fs::write(&path, &read).unwrap();
+        let source = Source::read(path.to_str().unwrap()).unwrap();
+        // The file changes after the read, as it could during the scan.
+        std::fs::write(&path, "[]").unwrap();
+
+        assert_eq!(parse_mint_list(&source.bytes).unwrap(), [mint]);
+        assert_eq!(
+            source.sha256,
+            hex(&solana_sha256_hasher::hash(read.as_bytes()).to_bytes())
+        );
+        assert_ne!(
+            source.sha256,
+            hex(&solana_sha256_hasher::hash(b"[]").to_bytes())
+        );
+        std::fs::remove_file(&path).unwrap();
+        // A file that isn't there is named, and nothing of an endpoint is.
+        let missing = Source::read(path.to_str().unwrap()).err().unwrap();
+        assert!(missing.to_string().starts_with("reading "));
+    }
+
+    #[test]
+    fn the_sources_are_parsed_from_their_bytes() {
+        let mint = Pubkey::new_from_array([7; 32]);
+        let map = format!("{{\"{mint}\": \"000102030405060708ff\"}}");
+        let art_of = parse_mint_map(map.as_bytes()).unwrap();
+        assert_eq!(art_of[&mint], [0, 1, 2, 3, 4, 5, 6, 7, 8, 0xff]);
+        for (list, map) in [("{}", "[]"), ("[1]", "{\"x\": \"y\"}"), ("", "")] {
+            assert!(parse_mint_list(list.as_bytes()).is_err(), "{list}");
+            assert!(parse_mint_map(map.as_bytes()).is_err(), "{map}");
+        }
     }
 
     #[test]
