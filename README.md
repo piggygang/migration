@@ -156,7 +156,7 @@ Both scripts take `MAINNET_RPC_URL`. The URL can carry an API key, so neither pr
 
 ### Runners
 
-CI runs on GitHub's runners. The organization's own runners take only the repositories on their approved list, and this one isn't on it yet. No CI job takes a secret, and none deploys or signs.
+CI runs on the organization's own [RunsOn](https://runs-on.com) runners: each job gets an EC2 instance of its own. A pull request from a fork, and a copy of the repository under another owner, get GitHub's runner. `check` starts with the organization's [runner policy](https://github.com/piggygang/.github/tree/main/actions/runner-policy), which fails a job that could get any other runner, and says how to go back to GitHub's runners in an outage. No CI job takes a secret, and none deploys or signs.
 
 ## Verified build
 
