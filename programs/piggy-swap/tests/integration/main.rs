@@ -25,5 +25,6 @@ mod interface;
 mod opening;
 mod piggies;
 mod refusals;
+mod scripts;
 mod squads;
 mod swap;

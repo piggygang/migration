@@ -9,8 +9,9 @@
 #   scripts/dump-fixtures.sh
 #
 #   MAINNET_RPC_URL  mainnet RPC (https://api.mainnet-beta.solana.com)
+#   RETRY_SECONDS    what a retry waits, times the attempt (5)
 #
-# It only reads.
+# It only reads. The RPC URL can carry an API key, so nothing here prints it.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -20,6 +21,7 @@ for tool in jq solana sha256sum; do
 done
 
 rpc_url=${MAINNET_RPC_URL:-https://api.mainnet-beta.solana.com}
+retry_seconds=${RETRY_SECONDS:-5}
 dir=programs/piggy-swap/tests/fixtures
 token_metadata=metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s
 # Each program: its file, its address, its source on GitHub, and the license
@@ -60,18 +62,31 @@ token_metadata_address() {
   echo "$address"
 }
 
+# Runs the Solana CLI against the RPC node. The node's URL can carry an API
+# key, and the CLI names the URL in some of its errors: its messages are
+# printed with every URL taken out.
+rpc() {
+  local status=0
+  solana "$@" --url "$rpc_url" 2>"$errors" || status=$?
+  sed -E 's#[[:alpha:]][[:alnum:]+.-]*://[^[:space:]]*#<url>#g' "$errors" >&2
+  return "$status"
+}
+
 # A public RPC turns a burst away now and then: try again a little later.
+# `what` says which call failed. The message has none of the call's own
+# arguments: one of them is the RPC URL.
 retry() {
-  local attempt
+  local what=$1 attempt
+  shift
   for attempt in 1 2 3 4; do
     "$@" && return
-    ((attempt < 4)) || { echo "failed four times: $*" >&2; exit 1; }
-    sleep $((attempt * 5))
+    ((attempt < 4)) || { echo "failed four times: $what" >&2; exit 1; }
+    sleep $((attempt * retry_seconds))
   done
 }
 
 dump_account() {
-  retry solana account --url "$rpc_url" "$2" --output json --output-file "$staging/$1.json" >/dev/null
+  retry "reading the account $2" rpc account "$2" --output json --output-file "$staging/$1.json" >/dev/null
 }
 
 # Whether the cluster has an account at the address: an old NFT can be
@@ -79,12 +94,13 @@ dump_account() {
 has_account() {
   local attempt out
   for attempt in 1 2 3 4; do
-    if out=$(solana account --url "$rpc_url" "$1" --output json 2>&1); then
+    # What `rpc` prints of a failure has no URL left in it.
+    if out=$(rpc account "$1" --output json 2>&1); then
       return 0
     fi
     [[ $out == *AccountNotFound* ]] && return 1
-    ((attempt < 4)) || { echo "could not read $1: $out" >&2; exit 1; }
-    sleep $((attempt * 5))
+    ((attempt < 4)) || { echo "could not read the account $1: $out" >&2; exit 1; }
+    sleep $((attempt * retry_seconds))
   done
 }
 
@@ -94,7 +110,9 @@ mkdir -p "$dir"
 # the old set whole: the tests would otherwise run one dump's collection next
 # to another's multisig.
 staging=$(mktemp -d)
-trap 'rm -rf "$staging"' EXIT
+# What the Solana CLI says of a failure, until `rpc` has printed it.
+errors=$(mktemp)
+trap 'rm -rf "$staging" "$errors"' EXIT
 pins='{}'
 {
   echo "# Fixtures"
@@ -107,8 +125,8 @@ pins='{}'
   echo "| --- | --- | --- | --- | --- | --- |"
   for entry in "${programs[@]}"; do
     read -r name id source license <<<"$entry"
-    retry solana program dump --url "$rpc_url" "$id" "$staging/$name.so" >/dev/null
-    show=$(retry solana program show --url "$rpc_url" "$id")
+    retry "dumping the program $id" rpc program dump "$id" "$staging/$name.so" >/dev/null
+    show=$(retry "reading the program $id" rpc program show "$id")
     slot=$(awk '/^Last Deployed In Slot:/ { print $5 }' <<<"$show")
     authority=$(awk '/^Authority:/ { print $2 }' <<<"$show")
     [[ -n $slot && -n $authority ]] || { echo "could not parse program show output for $id" >&2; exit 1; }
@@ -120,7 +138,7 @@ pins='{}'
     echo "| \`$name.so\` | \`$id\` | $slot | $upgradeable | [$source](https://github.com/$source) | $license |"
   done
 
-  slot=$(retry solana slot --url "$rpc_url")
+  slot=$(retry "reading the slot" rpc slot)
   echo
   echo "Accounts, in the \`solana account --output json\` format, read at slot $slot:"
   echo

@@ -11,6 +11,9 @@
 #   scripts/fetch-programs.sh
 #
 #   MAINNET_RPC_URL  mainnet RPC (https://api.mainnet-beta.solana.com)
+#   RETRY_SECONDS    what a retry waits, times the attempt (5)
+#
+# The RPC URL can carry an API key, so nothing here prints it.
 #
 # Once mainnet has upgraded a program since it was pinned, it no longer
 # serves the pinned build, and the run fails. Refresh the fixtures then,
@@ -36,6 +39,19 @@ sha256() {
   sha256sum <"$1" | cut -d' ' -f1
 }
 
+rpc_url=${MAINNET_RPC_URL:-https://api.mainnet-beta.solana.com}
+retry_seconds=${RETRY_SECONDS:-5}
+
+# Runs the Solana CLI against the RPC node. The node's URL can carry an API
+# key, and the CLI names the URL in some of its errors: its messages are
+# printed with every URL taken out.
+rpc() {
+  local status=0
+  solana "$@" --url "$rpc_url" 2>"$errors" || status=$?
+  sed -E 's#[[:alpha:]][[:alnum:]+.-]*://[^[:space:]]*#<url>#g' "$errors" >&2
+  return "$status"
+}
+
 # One line per program: its file in $dir, its cluster, its address, and the
 # SHA-256 of the build that the tests were written against.
 entries=$(jq -r '
@@ -44,7 +60,9 @@ entries=$(jq -r '
 [[ -n $entries ]] || die "$pins pins no program"
 
 staging=$(mktemp -d)
-trap 'rm -rf "$staging"' EXIT
+# What the Solana CLI says of a failure, until `rpc` has printed it.
+errors=$(mktemp)
+trap 'rm -rf "$staging" "$errors"' EXIT
 upgraded=0
 while IFS=$'\t' read -r file cluster program pinned; do
   path=$dir/$file
@@ -52,14 +70,13 @@ while IFS=$'\t' read -r file cluster program pinned; do
     continue
   fi
   [[ $cluster == mainnet-beta ]] || die "$pins: $file is on $cluster, which isn't mainnet-beta"
-  url=${MAINNET_RPC_URL:-https://api.mainnet-beta.solana.com}
 
   fetched=$staging/${file//\//_}
   # A public RPC turns a burst away now and then: try again a little later.
   for attempt in 1 2 3; do
-    solana program dump --url "$url" "$program" "$fetched" >/dev/null && break
+    rpc program dump "$program" "$fetched" >/dev/null && break
     ((attempt < 3)) || die "could not dump $program from $cluster"
-    sleep $((attempt * 5))
+    sleep $((attempt * retry_seconds))
   done
   hash=$(sha256 "$fetched")
   if [[ $hash != "$pinned" ]]; then

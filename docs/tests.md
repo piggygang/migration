@@ -122,6 +122,7 @@ Works, in either role.
 | The interface is the IDL of record | `interface::the_idl_of_record_is_the_built_one` |
 | A build runs at its own address alone | `interface::a_build_at_another_address_refuses_every_call`, `interface::the_declared_address_has_no_key` |
 | The build has the table | `interface::the_build_has_the_table` |
+| The scripts that read mainnet never print the RPC URL, which can carry an API key | `scripts::dump_fixtures_never_prints_the_rpc_url`, `scripts::fetch_programs_never_prints_the_rpc_url` |
 | The documents are held to the code | `documents::every_row_of_the_design_has_its_tests`, `documents::the_documents_have_the_measured_figures`, `documents::no_document_names_a_ticket_or_a_private_repository` |
 
 The table itself has unit tests in `programs/piggy-swap/src/table.rs`: its pinned hash, the pinned hash of the art each mint becomes, every mint and art once, and the rows at both ends ([table.md](table.md)).
