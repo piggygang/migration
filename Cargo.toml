@@ -35,7 +35,7 @@ unsafe_code = "deny"
 pedantic = { level = "warn", priority = -1 }
 # Anchor hands every handler its `Context`, and its arguments, by value.
 needless_pass_by_value = "allow"
-# The instruction's errors are `SwapError`s, which docs/swap.md lists.
+# The instruction's errors are `MigrationError`s, which docs/migrate.md lists.
 missing_errors_doc = "allow"
 # Most of the program's functions are called for what they return.
 must_use_candidate = "allow"

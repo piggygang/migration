@@ -1945,6 +1945,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "migration"
+version = "0.1.0"
+dependencies = [
+ "anchor-lang",
+ "anchor-spl",
+ "base64 0.23.1",
+ "litesvm",
+ "mpl-core",
+ "serde_json",
+ "solana-account",
+ "solana-keypair",
+ "solana-message 4.4.1",
+ "solana-rent 4.3.0",
+ "solana-sha256-hasher",
+ "solana-signer",
+ "solana-transaction",
+]
+
+[[package]]
 name = "modular-bitfield"
 version = "0.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2216,25 +2235,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2fd23b938276f14057220b707937bcb42fa76dda7560e57a2da30cb52d557937"
 dependencies = [
  "num",
-]
-
-[[package]]
-name = "piggy-swap"
-version = "0.1.0"
-dependencies = [
- "anchor-lang",
- "anchor-spl",
- "base64 0.23.1",
- "litesvm",
- "mpl-core",
- "serde_json",
- "solana-account",
- "solana-keypair",
- "solana-message 4.4.1",
- "solana-rent 4.3.0",
- "solana-sha256-hasher",
- "solana-signer",
- "solana-transaction",
 ]
 
 [[package]]

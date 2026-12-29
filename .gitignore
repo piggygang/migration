@@ -1,4 +1,4 @@
-# Build output, including target/deploy/piggy_swap-keypair.json: a throwaway
+# Build output, including target/deploy/migration-keypair.json: a throwaway
 # key the build generates. The program keypair never lives in the repo.
 /target
 /scripts/*/target
@@ -13,7 +13,7 @@
 # The programs of other projects that the tests load. They aren't ours to
 # hand on: scripts/fetch-programs.sh fetches them, and programs.json pins
 # each build (README, "Fixtures").
-/programs/piggy-swap/tests/fixtures/**/*.so
+/programs/migration/tests/fixtures/**/*.so
 
 .env*
 .DS_Store

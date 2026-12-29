@@ -1,4 +1,4 @@
-# The tests run in-process on LiteSVM (programs/piggy-swap/tests), so
+# The tests run in-process on LiteSVM (programs/migration/tests), so
 # `anchor test` builds and runs `cargo test` without starting a validator.
 skip_local_validator = true
 

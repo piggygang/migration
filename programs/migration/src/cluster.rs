@@ -13,7 +13,7 @@ use {
 // program's own key takes its place before the outside review (README,
 // "Program ID"). Anchor refuses every call to a build that runs at another
 // address than this, so a build for one cluster does nothing on another.
-declare_id!("AYVJWuQihyX3rEqMhisGZY27dFB6bD3MSY2uttRobDpM");
+declare_id!("56EgTyZg2AauQRRvYyAaBDwGYJYWwk9tQsiRhYJ167x9");
 
 /// Piggy Gang's Core collection, which every new piggy is created in.
 pub const COLLECTION: Pubkey = pubkey!("J3nHgSDJj6CPj2ypuDWNuvuiYii965RcSmFAPQVDWA18");

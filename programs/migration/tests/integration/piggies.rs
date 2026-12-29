@@ -68,7 +68,7 @@ pub const PIG_MUD_2: Fixture = Fixture {
     number: 2,
 };
 
-/// A piggy in a wallet: what a swap names of it.
+/// A piggy in a wallet: what a migration names of it.
 #[derive(Clone, Copy, Debug)]
 pub struct Piggy {
     pub number: u16,

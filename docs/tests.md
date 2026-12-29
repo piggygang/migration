@@ -4,7 +4,7 @@ Every row of the [design](design.md)'s section 9, in its order, with the tests t
 
 The tests run in LiteSVM, in-process, against the build of this repository and against mainnet's own Token Metadata, mpl-core and Squads v4, pinned by their hashes ([README](../README.md#fixtures)). The collection, the multisig whose vault is its root, and the piggies are mainnet's accounts, read on 2026-12-29: each piggy's mint, metadata and master edition byte for byte, with its token in a wallet of the test's. The multisig is mainnet's but for its two members, which are keys of the test's.
 
-A test is named by its module and its function, and is in `programs/piggy-swap/tests/integration/<module>.rs`. A refusal is held to having changed nothing: both piggies, the collection, the new piggy's address and the holder's balance are compared before and after.
+A test is named by its module and its function, and is in `programs/migration/tests/integration/<module>.rs`. A refusal is held to having changed nothing: both piggies, the collection, the new piggy's address and the holder's balance are compared before and after.
 
 ## 1. The design's rows
 
@@ -34,15 +34,15 @@ Refused (C2): `SamePiggy` for one number twice. One piggy's token account twice 
 Refused (C4): `NoArt`. Burning it works.
 
 - `refusals::a_piggy_without_new_art_cannot_be_upgraded`
-- `swap::a_piggy_without_new_art_can_be_the_one_burned`
+- `migrate::a_piggy_without_new_art_can_be_the_one_burned`
 
-### Swap someone else's piggies, including as an approved delegate
+### Migrate someone else's piggies, including as an approved delegate
 
 Refused (C1, C5): `AccountNotSigner` without the holder's signature, `NotTheHolders` for whoever signs in the holder's place.
 
 - `refusals::the_holder_has_to_sign`
-- `refusals::a_stranger_cannot_swap_a_holders_piggies`
-- `refusals::an_approved_delegate_cannot_swap_a_holders_piggies`
+- `refusals::a_stranger_cannot_migrate_a_holders_piggies`
+- `refusals::an_approved_delegate_cannot_migrate_a_holders_piggies`
 - `refusals::a_holder_without_the_piggies_is_refused`
 
 ### Another collection, or a fake mpl-core or Token Metadata
@@ -66,57 +66,57 @@ Refused, nothing burned: `NotTheHolders` for the escrow's token account, and the
 Both piggies are still there: the failed transaction's log shows both burns, and every account is what it was.
 
 - `opening::a_create_that_fails_undoes_both_burns`
-- `opening::before_swaps_open_a_swap_burns_nothing`
+- `opening::before_migrations_open_a_migration_burns_nothing`
 
 ### SOL sent to the new piggy's address first
 
 That nonce fails, the next works.
 
 - `opening::lamports_at_the_new_piggys_address_block_that_nonce_alone`
-- `swap::the_nonce_decides_the_new_piggys_address`
+- `migrate::the_nonce_decides_the_new_piggys_address`
 
 ### Delegate removed by the vault
 
-Every swap fails, nothing burned. The vault opens and closes swaps through Squads, as on mainnet, and a close leaves the collection byte for byte what it was before swaps opened.
+Every migration fails, nothing burned. The vault opens and closes migrations through Squads, as on mainnet, and a close leaves the collection byte for byte what it was before migrations opened.
 
-- `opening::the_vault_closes_swaps_and_every_swap_fails`
-- `opening::the_vault_opens_swaps_with_one_transaction`
-- `opening::only_the_root_opens_swaps`
+- `opening::the_vault_closes_migrations_and_every_migration_fails`
+- `opening::the_vault_opens_migrations_with_one_transaction`
+- `opening::only_the_root_opens_migrations`
 
 ### Any use of the program to change the collection's root, name or royalties
 
-Impossible: the collection is byte-for-byte the same after a swap, except its two counters. The program has one instruction, calls two instructions of other programs, and signs for its delegate in one of them.
+Impossible: the collection is byte-for-byte the same after a migration, except its two counters. The program has one instruction, calls two instructions of other programs, and signs for its delegate in one of them.
 
-- `swap::a_swap_changes_only_the_collections_two_counters`
+- `migrate::a_migration_changes_only_the_collections_two_counters`
 - `interface::the_program_has_one_instruction_and_keeps_no_account`
 - `interface::any_other_instruction_is_unknown`
 - `interface::the_program_calls_two_instructions_and_passes_nothing_on`
 - `refusals::the_program_signs_for_its_own_two_addresses_only`
-- `opening::the_root_stays_in_charge_while_swaps_are_open`
+- `opening::the_root_stays_in_charge_while_migrations_are_open`
 
 ### PSG verified into its collection, and not yet verified
 
 Both work, and a pair of one of each.
 
-- `swap::verified_and_unverified_piggies_swap`
-- `swap::a_verified_piggy_needs_its_collections_metadata`
-- `swap::the_collections_metadata_is_ignored_for_an_unverified_piggy`
+- `migrate::verified_and_unverified_piggies_migrate`
+- `migrate::a_verified_piggy_needs_its_collections_metadata`
+- `migrate::the_collections_metadata_is_ignored_for_an_unverified_piggy`
 
 ### One of the 16 live PSG with no token standard set
 
 Works, in either role.
 
-- `swap::a_piggy_without_a_token_standard_swaps_in_either_role`
+- `migrate::a_piggy_without_a_token_standard_migrates_in_either_role`
 
 ## 2. Beyond the rows
 
 | What | Tests |
 | --- | --- |
-| A swap: what it burns and what it creates | `swap::a_swap_burns_two_piggies_and_creates_one`, `swap::the_new_piggy_is_the_upgraded_one` |
-| The holder signs alone, and every lamport is accounted for | `swap::the_holder_signs_alone_and_every_lamport_is_accounted_for` |
-| Size and compute ([swap.md](swap.md), section 8) | `swap::a_swap_fits_a_transaction`, `swap::a_swaps_compute` |
-| A piggy swaps once | `swap::a_piggy_swaps_once` |
-| Any token account of the holder's | `swap::a_piggy_in_another_token_account_of_the_holders_swaps` |
+| A migration: what it burns and what it creates | `migrate::a_migration_burns_two_piggies_and_creates_one`, `migrate::the_new_piggy_is_the_upgraded_one` |
+| The holder signs alone, and every lamport is accounted for | `migrate::the_holder_signs_alone_and_every_lamport_is_accounted_for` |
+| Size and compute ([migrate.md](migrate.md), section 8) | `migrate::a_migration_fits_a_transaction`, `migrate::a_migrations_compute` |
+| A piggy migrates once | `migrate::a_piggy_migrates_once` |
+| Any token account of the holder's | `migrate::a_piggy_in_another_token_account_of_the_holders_migrates` |
 | C5: a token account for another mint, and what is no token account | `refusals::a_token_account_for_another_mint_is_refused`, `refusals::an_account_that_is_no_token_account_is_refused` |
 | What the program leaves to Token Metadata | `refusals::token_metadata_holds_the_metadata_and_the_edition_to_the_mint` |
 | The interface is the IDL of record | `interface::the_idl_of_record_is_the_built_one` |
@@ -125,4 +125,4 @@ Works, in either role.
 | The scripts that read mainnet never print the RPC URL, which can carry an API key | `scripts::dump_fixtures_never_prints_the_rpc_url`, `scripts::fetch_programs_never_prints_the_rpc_url` |
 | The documents are held to the code | `documents::every_row_of_the_design_has_its_tests`, `documents::the_documents_have_the_measured_figures`, `documents::no_document_names_a_ticket_or_a_private_repository` |
 
-The table itself has unit tests in `programs/piggy-swap/src/table.rs`: its pinned hash, the pinned hash of the art each mint becomes, every mint and art once, and the rows at both ends ([table.md](table.md)).
+The table itself has unit tests in `programs/migration/src/table.rs`: its pinned hash, the pinned hash of the art each mint becomes, every mint and art once, and the rows at both ends ([table.md](table.md)).

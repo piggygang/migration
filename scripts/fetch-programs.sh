@@ -2,9 +2,9 @@
 # Fetches the programs of other projects that the LiteSVM tests load: Token
 # Metadata, mpl-core and Squads v4, from mainnet. The repository doesn't
 # commit them, since they aren't ours to hand on
-# (programs/piggy-swap/tests/fixtures/README.md has their licenses). Each is
+# (programs/migration/tests/fixtures/README.md has their licenses). Each is
 # dumped from mainnet, and kept only if it is, byte for byte, the build that
-# programs/piggy-swap/tests/fixtures/programs.json pins. One that is already
+# programs/migration/tests/fixtures/programs.json pins. One that is already
 # there and pinned isn't fetched again, so a run after the first reads no
 # cluster.
 #
@@ -23,7 +23,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-dir=programs/piggy-swap/tests/fixtures
+dir=programs/migration/tests/fixtures
 pins=$dir/programs.json
 
 die() {

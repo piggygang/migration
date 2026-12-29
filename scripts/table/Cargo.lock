@@ -671,6 +671,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "migration-table"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "mpl-token-metadata",
+ "serde_json",
+ "solana-pubkey 3.0.0",
+ "solana-sha256-hasher",
+]
+
+[[package]]
 name = "mpl-token-metadata"
 version = "5.1.2-alpha.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -758,17 +769,6 @@ name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
-
-[[package]]
-name = "piggy-swap-table"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "mpl-token-metadata",
- "serde_json",
- "solana-pubkey 3.0.0",
- "solana-sha256-hasher",
-]
 
 [[package]]
 name = "pkcs8"

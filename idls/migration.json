@@ -1,15 +1,15 @@
 {
-  "address": "AYVJWuQihyX3rEqMhisGZY27dFB6bD3MSY2uttRobDpM",
+  "address": "56EgTyZg2AauQRRvYyAaBDwGYJYWwk9tQsiRhYJ167x9",
   "metadata": {
-    "name": "piggy_swap",
+    "name": "migration",
     "version": "0.1.0",
     "spec": "0.1.0",
-    "description": "Piggy Gang swaps: burns two Piggy SOL Gang and creates one Piggy Gang",
+    "description": "Piggy Migration: burns two Piggy SOL Gang and creates one Piggy Gang",
     "repository": "https://github.com/piggygang/piggy-swap"
   },
   "instructions": [
     {
-      "name": "swap",
+      "name": "migrate",
       "docs": [
         "Burns the holder's two Piggy SOL Gang, numbers `burn_number` and",
         "`upgrade_number`, and creates one Piggy Gang named after the second,",
@@ -20,14 +20,14 @@
         "another nonce is another address."
       ],
       "discriminator": [
-        248,
-        198,
+        155,
+        234,
+        231,
+        146,
+        236,
         158,
-        145,
-        225,
-        117,
-        135,
-        200
+        162,
+        30
       ],
       "accounts": [
         {
@@ -127,7 +127,7 @@
         {
           "name": "delegate",
           "docs": [
-            "The collection's update delegate while swaps are open: the address",
+            "The collection's update delegate while migrations are open: the address",
             "that only this program signs for, and only to create the new piggy."
           ],
           "pda": {
@@ -265,7 +265,7 @@
       "name": "ASSET_SEED",
       "docs": [
         "The first seed of a new piggy's address. The mint of the piggy that is",
-        "upgraded and the swap's nonce follow it."
+        "upgraded and the migration's nonce follow it."
       ],
       "type": "bytes",
       "value": "[97, 115, 115, 101, 116]"

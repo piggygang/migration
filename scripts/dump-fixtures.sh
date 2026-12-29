@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Dumps the mainnet programs the LiteSVM tests load, and the mainnet accounts
-# the tests run against, into programs/piggy-swap/tests/fixtures, and records
+# the tests run against, into programs/migration/tests/fixtures, and records
 # which deploy each program came from. The programs aren't committed:
 # programs.json pins each build by its SHA-256, and scripts/fetch-programs.sh
 # fetches by it. Token Metadata and Squads are immutable; rerun this when
@@ -22,7 +22,7 @@ done
 
 rpc_url=${MAINNET_RPC_URL:-https://api.mainnet-beta.solana.com}
 retry_seconds=${RETRY_SECONDS:-5}
-dir=programs/piggy-swap/tests/fixtures
+dir=programs/migration/tests/fixtures
 token_metadata=metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s
 # Each program: its file, its address, its source on GitHub, and the license
 # of that source. None of them is the repository's to hand on.
@@ -33,7 +33,7 @@ programs=(
 )
 # Piggy Gang's Core collection, which the program creates in, and the Squads
 # multisig whose vault is the collection's root. The tests open and close
-# swaps as that vault does, with members of their own in the multisig.
+# migrations as that vault does, with members of their own in the multisig.
 accounts=(
   "piggy_gang_collection J3nHgSDJj6CPj2ypuDWNuvuiYii965RcSmFAPQVDWA18 Piggy Gang's Core collection, as mpl-core holds it"
   "squads_multisig CVv4QLkPyz79S41BAH16dBEjHuivLQZDJwMc5mLZHQGN The Squads multisig whose first vault is the collection's root"

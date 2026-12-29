@@ -6,9 +6,9 @@ The program is built with a table of every Piggy SOL Gang: for each number, 1 to
 
 | File | What |
 | --- | --- |
-| [`programs/piggy-swap/table/mainnet.csv`](../programs/piggy-swap/table/mainnet.csv) | The table as people read it: `number,mint,art`, one line for each number, in order |
-| `programs/piggy-swap/table/mainnet.bin` | The table as the program is built with it: 10,000 rows of 42 bytes |
-| [`programs/piggy-swap/src/cluster.rs`](../programs/piggy-swap/src/cluster.rs) | Builds the bytes into the program. The array's length holds the file to 10,000 whole rows |
+| [`programs/migration/table/mainnet.csv`](../programs/migration/table/mainnet.csv) | The table as people read it: `number,mint,art`, one line for each number, in order |
+| `programs/migration/table/mainnet.bin` | The table as the program is built with it: 10,000 rows of 42 bytes |
+| [`programs/migration/src/cluster.rs`](../programs/migration/src/cluster.rs) | Builds the bytes into the program. The array's length holds the file to 10,000 whole rows |
 | [`scripts/table`](../scripts/table) | The tool that builds both files from their sources, and holds them to each other and to mainnet |
 
 **A row** is the mint's 32 bytes, then the art id's 10. The row of number `N` starts at byte `42 × (N − 1)`.
@@ -77,7 +77,7 @@ An endpoint is an `https` URL: its key and its answers cross the network, and a 
 A table only changes in a pull request that says why, with all of these together:
 
 1. `cargo run -- build --mint-list <file> --mint-map <file>` in `scripts/table`, with both source files, which writes the CSV and the bytes and prints the hashes. Each source is read once, so the hash it prints for a source is of the bytes the table was built from.
-2. The two pinned hashes in `programs/piggy-swap/src/table.rs`, and the figures on this page.
+2. The two pinned hashes in `programs/migration/src/table.rs`, and the figures on this page.
 3. The art hash in the app, if the art of any mint changed.
 
 On a cluster the table changes only with a program upgrade, which the vault signs.

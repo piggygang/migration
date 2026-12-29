@@ -1,15 +1,15 @@
-//! Opening and closing swaps, which is the root's: the Squads vault names the
-//! program's delegate on the collection, and takes it away again. And what a
-//! swap does while the delegate isn't there, or when its create fails for
-//! another reason: nothing.
+//! Opening and closing migrations, which is the root's: the Squads vault
+//! names the program's delegate on the collection, and takes it away again.
+//! And what a migration does while the delegate isn't there, or when its
+//! create fails for another reason: nothing.
 
 use {
     crate::{
         core,
         harness::{custom_error, delegate, failed_program, Test},
+        migrate::{pair, Pair},
         piggies::{is_burned, SOL_GANG_1, SOL_GANG_3},
         squads::{self, Vault},
-        swap::{pair, Pair},
     },
     anchor_lang::{
         prelude::Pubkey,
@@ -17,8 +17,8 @@ use {
         system_program,
     },
     litesvm::types::FailedTransactionMetadata,
+    migration::cluster::COLLECTION,
     mpl_core::{errors::MplCoreError, types::PluginAuthority},
-    piggy_swap::cluster::COLLECTION,
     solana_signer::Signer,
 };
 
@@ -35,7 +35,7 @@ const ACCOUNT_ALREADY_IN_USE: u32 = 0;
 /// Squads' `NotAMember`.
 const NOT_A_MEMBER: u32 = 6005;
 
-/// The bytes of the one transaction that opens swaps.
+/// The bytes of the one transaction that opens migrations.
 pub const OPENING_BYTES: usize = 688;
 /// What the collection grows by when it names one delegate, and what that
 /// costs its payer at mainnet's rent of 2026-12-29.
@@ -53,10 +53,10 @@ fn burns(failed: &FailedTransactionMetadata) -> usize {
         .count()
 }
 
-/// Design §6: "Open swaps: add the UpdateDelegate plugin naming the
+/// Design §6: "Open migrations: add the UpdateDelegate plugin naming the
 /// program's delegate address. Vault, one transaction."
 #[test]
-fn the_vault_opens_swaps_with_one_transaction() {
+fn the_vault_opens_migrations_with_one_transaction() {
     let mut test = Test::new();
     let vault = Vault::new(&mut test);
     let member = vault.member().pubkey();
@@ -67,20 +67,20 @@ fn the_vault_opens_swaps_with_one_transaction() {
     let account = test.svm.get_account(&COLLECTION).unwrap();
     let paid = test.lamports(&member);
 
-    let sent = vault.open_swaps(&mut test);
+    let sent = vault.open_migrations(&mut test);
     println!(
-        "opening swaps: {} bytes, {} units",
+        "opening migrations: {} bytes, {} units",
         sent.bytes,
         sent.units()
     );
     // One transaction, which the member alone signs: the vault transaction,
-    // its proposal, the approval and the execution (docs/swap.md, "Opening
+    // its proposal, the approval and the execution (docs/migrate.md, "Opening
     // and closing").
     assert_eq!(sent.bytes, OPENING_BYTES);
     assert!(sent.units() < 100_000);
 
     // The delegate list holds exactly the program's address. A list that
-    // came out empty would leave swaps closed without an error.
+    // came out empty would leave migrations closed without an error.
     assert_eq!(core::delegates(&test), Some(vec![delegate()]));
     // The plugin's own authority stays with the root: the delegate can't
     // name another.
@@ -116,9 +116,9 @@ fn the_vault_opens_swaps_with_one_transaction() {
     assert!(test.lamports(&member) < paid - (grown.lamports - account.lamports));
 }
 
-/// Opening swaps is the root's alone: nobody else adds the delegate.
+/// Opening migrations is the root's alone: nobody else adds the delegate.
 #[test]
-fn only_the_root_opens_swaps() {
+fn only_the_root_opens_migrations() {
     let mut test = Test::new();
     let vault = Vault::new(&mut test);
     let before = test.svm.get_account(&COLLECTION).unwrap();
@@ -152,58 +152,59 @@ fn only_the_root_opens_swaps() {
 }
 
 /// Until the root names the delegate, the program has no power over the
-/// collection: mainnet today. A swap gets as far as the create, which
+/// collection: mainnet today. A migration gets as far as the create, which
 /// mpl-core refuses, and both burns are undone.
 #[test]
-fn before_swaps_open_a_swap_burns_nothing() {
+fn before_migrations_open_a_migration_burns_nothing() {
     let mut pair = Pair::in_test(Test::new(), &SOL_GANG_3, &SOL_GANG_1);
     assert!(core::delegates(&pair.test).is_none());
-    let failed = pair.refuse(pair.swap(1), 1);
+    let failed = pair.refuse(pair.migrate(1), 1);
     assert_eq!(failed_program(&failed), mpl_core::ID);
     assert_eq!(custom_error(&failed), NO_APPROVALS);
     assert_eq!(burns(&failed), 2);
 }
 
-/// Design §9: "Delegate removed by the vault: every swap fails, nothing
+/// Design §9: "Delegate removed by the vault: every migration fails, nothing
 /// burned." And design §6: closing is one transaction of the vault's, and
 /// the real switch.
 #[test]
-fn the_vault_closes_swaps_and_every_swap_fails() {
+fn the_vault_closes_migrations_and_every_migration_fails() {
     let mut test = Test::new();
     let vault = Vault::new(&mut test);
     let closed = test.svm.get_account(&COLLECTION).unwrap();
-    vault.open_swaps(&mut test);
+    vault.open_migrations(&mut test);
     let mut pair = Pair::in_test(test, &SOL_GANG_3, &SOL_GANG_1);
 
-    vault.close_swaps(&mut pair.test);
+    vault.close_migrations(&mut pair.test);
     // The plugin is gone, and the delegate with it. The collection is, byte
-    // for byte and lamport for lamport, what it was before swaps opened.
+    // for byte and lamport for lamport, what it was before migrations opened.
     assert!(core::delegates(&pair.test).is_none());
     assert_eq!(pair.test.svm.get_account(&COLLECTION).unwrap(), closed);
 
-    // A swap that was ready before the close, and one built after it.
+    // A migration that was ready before the close, and one built after it.
     for nonce in [1, 2] {
-        let failed = pair.refuse(pair.swap(nonce), nonce);
+        let failed = pair.refuse(pair.migrate(nonce), nonce);
         assert_eq!(failed_program(&failed), mpl_core::ID);
         assert_eq!(custom_error(&failed), NO_APPROVALS);
         assert_eq!(burns(&failed), 2);
     }
 
-    // The vault opens swaps again, and the same holder swaps the same pair.
-    vault.open_swaps(&mut pair.test);
-    pair.send(&[pair.swap(2)]);
+    // The vault opens migrations again, and the same holder migrates the same
+    // pair.
+    vault.open_migrations(&mut pair.test);
+    pair.send(&[pair.migrate(2)]);
     assert!(is_burned(&pair.test, &pair.burn));
     assert!(is_burned(&pair.test, &pair.upgrade));
     assert_eq!(pair.new_piggy(2).unwrap().base.name, "#1");
 }
 
-/// The root keeps every power while swaps are open, and uses none of the
+/// The root keeps every power while migrations are open, and uses none of the
 /// program's: it renames the collection and names it back, in its own name.
 #[test]
-fn the_root_stays_in_charge_while_swaps_are_open() {
+fn the_root_stays_in_charge_while_migrations_are_open() {
     let mut test = Test::new();
     let vault = Vault::new(&mut test);
-    vault.open_swaps(&mut test);
+    vault.open_migrations(&mut test);
     let member = vault.member().pubkey();
     let name = core::collection(&test).base.name;
 
@@ -243,7 +244,7 @@ fn a_create_that_fails_undoes_both_burns() {
     let taken = fund(&mut pair.test, asset);
     pair.test.send(&[taken], &[]);
 
-    let failed = pair.refuse(pair.swap(1), 1);
+    let failed = pair.refuse(pair.migrate(1), 1);
     // Both burns ran, and Token Metadata ended each without an error.
     assert_eq!(burns(&failed), 2);
     let burned = failed
@@ -279,12 +280,12 @@ fn lamports_at_the_new_piggys_address_block_that_nonce_alone() {
         pair.test.send(&[taken], &[]);
     }
     for nonce in [1, 2] {
-        let failed = pair.refuse(pair.swap(nonce), nonce);
+        let failed = pair.refuse(pair.migrate(nonce), nonce);
         assert_eq!(failed_program(&failed), system_program::ID);
         assert_eq!(custom_error(&failed), ACCOUNT_ALREADY_IN_USE);
     }
-    // The next nonce's address is free, and the same pair swaps there.
-    pair.send(&[pair.swap(3)]);
+    // The next nonce's address is free, and the same pair migrates there.
+    pair.send(&[pair.migrate(3)]);
     assert!(is_burned(&pair.test, &pair.burn));
     assert!(is_burned(&pair.test, &pair.upgrade));
     assert_eq!(pair.new_piggy(3).unwrap().base.owner, pair.holder.pubkey());

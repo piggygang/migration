@@ -45,8 +45,8 @@ jobs:
           grep -qxF "anchor_version = \"$ANCHOR_VERSION\"" Anchor.toml
           grep -qxF "solana_version = \"$SOLANA_VERSION\"" Anchor.toml
           grep -qxF "solana = \"$SOLANA_VERSION\"" Cargo.toml
-          grep -qxF "anchor-lang = \"=$ANCHOR_VERSION\"" programs/piggy-swap/Cargo.toml
-          grep -qF "anchor-spl = { version = \"=$ANCHOR_VERSION\"" programs/piggy-swap/Cargo.toml
+          grep -qxF "anchor-lang = \"=$ANCHOR_VERSION\"" programs/migration/Cargo.toml
+          grep -qF "anchor-spl = { version = \"=$ANCHOR_VERSION\"" programs/migration/Cargo.toml
 
       # Anchor and the Metaplex crates are on the Solana 3 crates. A dependency
       # that asked for another major of `solana-program` would bring a second
@@ -86,8 +86,8 @@ jobs:
       # "Fixtures" has what to do then.
       - uses: actions/cache@v6
         with:
-          path: programs/piggy-swap/tests/fixtures/*.so
-          key: programs-${{ hashFiles('programs/piggy-swap/tests/fixtures/programs.json') }}
+          path: programs/migration/tests/fixtures/*.so
+          key: programs-${{ hashFiles('programs/migration/tests/fixtures/programs.json') }}
       - name: Fetch the programs the tests load
         run: scripts/fetch-programs.sh
 
@@ -95,17 +95,17 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
       # A fresh checkout has no program keypair, so the build generates a
-      # throwaway target/deploy/piggy_swap-keypair.json that never matches
+      # throwaway target/deploy/migration-keypair.json that never matches
       # declare_id!. Skip the check that compares them.
       - run: anchor build --ignore-keys
 
       # The IDL this commit builds. Uploaded before the tests, which fail when
-      # idls/piggy_swap.json isn't it: the run then hands over the one to
+      # idls/migration.json isn't it: the run then hands over the one to
       # commit.
       - uses: actions/upload-artifact@v7
         with:
           name: idl
-          path: target/idl/piggy_swap.json
+          path: target/idl/migration.json
           if-no-files-found: error
 
       # LiteSVM, in-process: the program from the build above, next to the
@@ -116,12 +116,12 @@ jobs:
       # the Docker build, whose bytes aren't those of Anchor's build above.
       - uses: actions/download-artifact@v8
         with:
-          name: piggy-swap-verifiable
+          name: migration-verifiable
           path: verifiable
       - name: The suite, against the verifiable build
         run: |
-          cp verifiable/target/deploy/piggy_swap.so target/deploy/piggy_swap.so
-          cargo test -p piggy-swap --test integration
+          cp verifiable/target/deploy/migration.so target/deploy/migration.so
+          cargo test -p migration --test integration
 
   # The tool that builds the mint table and holds it to its sources
   # (docs/table.md): its own workspace. Its tests hold the bytes that the
@@ -199,7 +199,7 @@ jobs:
 
   # The Docker build that a deploy takes, so its hash for a commit is the hash
   # of that commit on a cluster. Anyone gets the same hash from the same
-  # commit: `solana-verify build --library-name piggy_swap --arch v3`.
+  # commit: `solana-verify build --library-name migration --arch v3`.
   verifiable:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -218,17 +218,17 @@ jobs:
           rm solana-verify
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - run: solana-verify build --library-name piggy_swap --arch v3
+      - run: solana-verify build --library-name migration --arch v3
       - name: Executable hash
-        run: solana-verify get-executable-hash target/deploy/piggy_swap.so | tee piggy_swap.so.hash
+        run: solana-verify get-executable-hash target/deploy/migration.so | tee migration.so.hash
 
       # The build has the table that the repository has: the same check as
       # the tests', on the build that a cluster gets.
       - name: The build has the table
         run: |
           python3 - <<'EOF'
-          build = open("target/deploy/piggy_swap.so", "rb").read()
-          table = open("programs/piggy-swap/table/mainnet.bin", "rb").read()
+          build = open("target/deploy/migration.so", "rb").read()
+          table = open("programs/migration/table/mainnet.bin", "rb").read()
           assert len(table) == 420_000, len(table)
           assert build.count(table) == 1, "the build doesn't have the table once"
           print(f"{len(build)} bytes, the table among them")
@@ -236,10 +236,10 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: piggy-swap-verifiable
+          name: migration-verifiable
           path: |
-            target/deploy/piggy_swap.so
-            piggy_swap.so.hash
+            target/deploy/migration.so
+            migration.so.hash
           if-no-files-found: error
 
   # gitleaks' own action needs a license for an organization and isn't on this

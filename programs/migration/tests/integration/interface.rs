@@ -5,7 +5,7 @@
 use {
     crate::{
         harness::{anchor_code, custom_error, failed_program, sha256, ROOT},
-        swap::pair,
+        migrate::pair,
     },
     anchor_lang::{error::ErrorCode, prelude::Pubkey, solana_program::instruction::Instruction},
     serde_json::Value,
@@ -14,9 +14,9 @@ use {
 };
 
 /// The IDL of record: a committed copy of what `anchor build` writes.
-const IDL_OF_RECORD: &str = "idls/piggy_swap.json";
+const IDL_OF_RECORD: &str = "idls/migration.json";
 /// What the last `anchor build` wrote.
-const BUILT_IDL: &str = "target/idl/piggy_swap.json";
+const BUILT_IDL: &str = "target/idl/migration.json";
 
 fn read(path: &str) -> String {
     std::fs::read_to_string(format!("{ROOT}/{path}"))
@@ -37,7 +37,7 @@ fn discriminator(name: &str) -> Vec<u8> {
 }
 
 /// The IDL that the app and the indexer read is the one this build wrote.
-/// After a change of the interface: `cp target/idl/piggy_swap.json idls/`.
+/// After a change of the interface: `cp target/idl/migration.json idls/`.
 #[test]
 fn the_idl_of_record_is_the_built_one() {
     let (record, built): (Value, Value) = (
@@ -49,10 +49,10 @@ fn the_idl_of_record_is_the_built_one() {
         record, built,
         "{IDL_OF_RECORD} isn't {BUILT_IDL}: copy the built one over it"
     );
-    assert_eq!(record["address"], piggy_swap::ID.to_string());
+    assert_eq!(record["address"], migration::ID.to_string());
 }
 
-/// Design §1: "One instruction, `swap`. The program has no other
+/// Design §1: "One instruction, `migrate`. The program has no other
 /// instruction, no settings account and no admin."
 #[test]
 fn the_program_has_one_instruction_and_keeps_no_account() {
@@ -62,10 +62,10 @@ fn the_program_has_one_instruction_and_keeps_no_account() {
         .iter()
         .map(|instruction| instruction["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["swap"]);
+    assert_eq!(names, ["migrate"]);
     assert_eq!(
         instructions[0]["discriminator"],
-        serde_json::json!(discriminator("swap"))
+        serde_json::json!(discriminator("migrate"))
     );
 
     // The two numbers and the nonce, in that order.
@@ -152,11 +152,11 @@ fn the_program_has_one_instruction_and_keeps_no_account() {
 }
 
 /// Whatever else a caller sends, the program doesn't know it: there is no
-/// instruction but `swap`, by any name.
+/// instruction but `migrate`, by any name.
 #[test]
 fn any_other_instruction_is_unknown() {
     let mut pair = pair();
-    let accounts = pair.swap(1).accounts;
+    let accounts = pair.migrate(1).accounts;
     for name in [
         "update_collection",
         "update",
@@ -166,10 +166,10 @@ fn any_other_instruction_is_unknown() {
         "set_authority",
         "initialize",
         "close",
-        "Swap",
+        "Migrate",
     ] {
         let instruction = Instruction {
-            program_id: piggy_swap::ID,
+            program_id: migration::ID,
             accounts: accounts.clone(),
             data: [discriminator(name), vec![0; 12]].concat(),
         };
@@ -183,7 +183,7 @@ fn any_other_instruction_is_unknown() {
     // No data, and less than a discriminator.
     for data in [vec![], vec![0; 7]] {
         let instruction = Instruction {
-            program_id: piggy_swap::ID,
+            program_id: migration::ID,
             accounts: accounts.clone(),
             data,
         };
@@ -193,10 +193,10 @@ fn any_other_instruction_is_unknown() {
             anchor_code(ErrorCode::InstructionFallbackNotFound)
         );
     }
-    // `swap` without all of its arguments.
-    let mut swap = pair.swap(1);
-    swap.data.truncate(8 + 2 + 2 + 7);
-    let failed = pair.refuse(swap, 1);
+    // `migrate` without all of its arguments.
+    let mut instruction = pair.migrate(1);
+    instruction.data.truncate(8 + 2 + 2 + 7);
+    let failed = pair.refuse(instruction, 1);
     assert_eq!(
         custom_error(&failed),
         anchor_code(ErrorCode::InstructionDidNotDeserialize)
@@ -210,15 +210,15 @@ fn any_other_instruction_is_unknown() {
 fn a_build_at_another_address_refuses_every_call() {
     let mut pair = pair();
     let elsewhere = Keypair::new().pubkey();
-    let build = format!("{ROOT}/target/deploy/piggy_swap.so");
+    let build = format!("{ROOT}/target/deploy/migration.so");
     pair.test
         .svm
         .add_program_from_file(elsewhere, build)
         .unwrap();
 
-    let mut swap = pair.swap(1);
-    swap.program_id = elsewhere;
-    let failed = pair.refuse(swap, 1);
+    let mut instruction = pair.migrate(1);
+    instruction.program_id = elsewhere;
+    let failed = pair.refuse(instruction, 1);
     assert_eq!(
         custom_error(&failed),
         anchor_code(ErrorCode::DeclaredProgramIdMismatch)
@@ -231,12 +231,12 @@ fn a_build_at_another_address_refuses_every_call() {
 /// deployed to it by mistake.
 #[test]
 fn the_declared_address_has_no_key() {
-    assert!(!piggy_swap::ID.is_on_curve());
+    assert!(!migration::ID.is_on_curve());
     let (placeholder, _) = Pubkey::find_program_address(
-        &[b"piggy-swap", b"mainnet"],
+        &[b"migration", b"mainnet"],
         &anchor_lang::system_program::ID,
     );
-    assert_eq!(piggy_swap::ID, placeholder);
+    assert_eq!(migration::ID, placeholder);
 }
 
 /// Every Rust source of the program, by its path under `src`.
@@ -304,7 +304,7 @@ fn the_program_calls_two_instructions_and_passes_nothing_on() {
 /// the table in the build is the table in the repository.
 #[test]
 fn the_build_has_the_table() {
-    let build = std::fs::read(format!("{ROOT}/target/deploy/piggy_swap.so")).unwrap();
+    let build = std::fs::read(format!("{ROOT}/target/deploy/migration.so")).unwrap();
     let table = std::fs::read(format!("{}/table/mainnet.bin", env!("CARGO_MANIFEST_DIR"))).unwrap();
     assert_eq!(table.len(), 420_000);
     let found = build

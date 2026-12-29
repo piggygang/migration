@@ -1,9 +1,10 @@
 use anchor_lang::prelude::*;
 
-/// What a swap is refused with, before anything is burned. A new error goes
-/// at the end: clients match on the number, so never reorder or remove one.
+/// What a migration is refused with, before anything is burned. A new error
+/// goes at the end: clients match on the number, so never reorder or remove
+/// one.
 #[error_code]
-pub enum SwapError {
+pub enum MigrationError {
     /// C2: a number outside 1 to 10,000.
     #[msg("A piggy's number is 1 to 10,000")]
     NumberOutOfRange,

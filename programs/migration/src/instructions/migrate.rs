@@ -2,7 +2,7 @@ use {
     crate::{
         cluster::COLLECTION,
         constants::{ASSET_SEED, DELEGATE_SEED},
-        error::SwapError,
+        error::MigrationError,
         table,
     },
     anchor_lang::{prelude::*, solana_program::sysvar::SysvarId},
@@ -34,7 +34,7 @@ impl Id for MplCore {
 
 #[derive(Accounts)]
 #[instruction(burn_number: u16, upgrade_number: u16, nonce: u64)]
-pub struct Swap<'info> {
+pub struct Migrate<'info> {
     /// The holder of both piggies, and the only signer (C1). It pays for the
     /// new piggy, owns it, and gets the rent of the accounts that the burns
     /// close.
@@ -48,9 +48,9 @@ pub struct Swap<'info> {
     /// The holder's token account for that mint, which holds the piggy (C5).
     #[account(
         mut,
-        constraint = burn_token.owner == holder.key() @ SwapError::NotTheHolders,
-        constraint = burn_token.mint == burn_mint.key() @ SwapError::TokenOfAnotherMint,
-        constraint = burn_token.amount == 1 @ SwapError::NotOneToken,
+        constraint = burn_token.owner == holder.key() @ MigrationError::NotTheHolders,
+        constraint = burn_token.mint == burn_mint.key() @ MigrationError::TokenOfAnotherMint,
+        constraint = burn_token.amount == 1 @ MigrationError::NotOneToken,
     )]
     pub burn_token: Account<'info, TokenAccount>,
     /// Token Metadata's account for that mint.
@@ -76,9 +76,9 @@ pub struct Swap<'info> {
     /// The holder's token account for that mint, which holds the piggy (C5).
     #[account(
         mut,
-        constraint = upgrade_token.owner == holder.key() @ SwapError::NotTheHolders,
-        constraint = upgrade_token.mint == upgrade_mint.key() @ SwapError::TokenOfAnotherMint,
-        constraint = upgrade_token.amount == 1 @ SwapError::NotOneToken,
+        constraint = upgrade_token.owner == holder.key() @ MigrationError::NotTheHolders,
+        constraint = upgrade_token.mint == upgrade_mint.key() @ MigrationError::TokenOfAnotherMint,
+        constraint = upgrade_token.amount == 1 @ MigrationError::NotOneToken,
     )]
     pub upgrade_token: Account<'info, TokenAccount>,
     /// Token Metadata's account for that mint.
@@ -97,9 +97,9 @@ pub struct Swap<'info> {
 
     /// Piggy Gang's collection, which the new piggy is created in (C6).
     /// CHECK: The address is the one the program is built with, and mpl-core reads the account.
-    #[account(mut, address = COLLECTION @ SwapError::WrongCollection)]
+    #[account(mut, address = COLLECTION @ MigrationError::WrongCollection)]
     pub collection: UncheckedAccount<'info>,
-    /// The collection's update delegate while swaps are open: the address
+    /// The collection's update delegate while migrations are open: the address
     /// that only this program signs for, and only to create the new piggy.
     /// CHECK: The program's own address for its seed, which holds no account.
     #[account(seeds = [DELEGATE_SEED], bump)]
@@ -125,7 +125,7 @@ pub struct Swap<'info> {
     pub sysvar_instructions: UncheckedAccount<'info>,
 }
 
-/// One swap: both burns and the create, or nothing (docs/swap.md).
+/// One migration: both burns and the create, or nothing (docs/migrate.md).
 ///
 /// Anchor has checked the accounts by now: the holder signed (C1), each token
 /// account is the holder's, is for its mint and holds one token (C5), the
@@ -138,8 +138,8 @@ pub struct Swap<'info> {
 /// `CreateV2` once, and nothing else. It takes no collection, name or
 /// metadata address from the caller, and passes none of the caller's accounts
 /// on beyond the ones named here.
-pub fn handle_swap(
-    ctx: Context<Swap>,
+pub fn handle_migrate(
+    ctx: Context<Migrate>,
     burn_number: u16,
     upgrade_number: u16,
     nonce: u64,
@@ -147,18 +147,21 @@ pub fn handle_swap(
     let accounts = &*ctx.accounts;
 
     // C2: both numbers are in the table, and they differ.
-    let burn = table::row(burn_number).ok_or(SwapError::NumberOutOfRange)?;
-    let upgrade = table::row(upgrade_number).ok_or(SwapError::NumberOutOfRange)?;
-    require!(burn_number != upgrade_number, SwapError::SamePiggy);
+    let burn = table::row(burn_number).ok_or(MigrationError::NumberOutOfRange)?;
+    let upgrade = table::row(upgrade_number).ok_or(MigrationError::NumberOutOfRange)?;
+    require!(burn_number != upgrade_number, MigrationError::SamePiggy);
     // C3: each mint is the one with its number. The table has every mint
     // once, so the two mints differ as well.
-    require!(burn.is(&accounts.burn_mint.key()), SwapError::WrongMint);
+    require!(
+        burn.is(&accounts.burn_mint.key()),
+        MigrationError::WrongMint
+    );
     require!(
         upgrade.is(&accounts.upgrade_mint.key()),
-        SwapError::WrongMint
+        MigrationError::WrongMint
     );
     // C4: the upgraded piggy has new art. The burned one needs none.
-    let art = upgrade.art().ok_or(SwapError::NoArt)?;
+    let art = upgrade.art().ok_or(MigrationError::NoArt)?;
 
     accounts.burn(&Burn {
         mint: &accounts.burn_mint,
@@ -220,7 +223,7 @@ struct Burn<'a, 'info> {
     collection_metadata: Option<&'a AccountInfo<'info>>,
 }
 
-impl<'info> Swap<'info> {
+impl<'info> Migrate<'info> {
     /// Has Token Metadata burn one of the holder's piggies, with the
     /// holder's signature: it burns the token, and closes the token account,
     /// the metadata and the edition, whose rent goes to the holder. Token

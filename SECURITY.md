@@ -21,5 +21,5 @@ You get a first reply within 5 working days. Please keep the report private unti
 
 ## Scope
 
-- **In this repository:** the program, its mint table, its IDL, and the scripts and workflows. [docs/design.md](docs/design.md) has what the program defends and whom it trusts, and [docs/swap.md](docs/swap.md) every check and what it leaves to the programs it calls.
+- **In this repository:** the program, its mint table, its IDL, and the scripts and workflows. [docs/design.md](docs/design.md) has what the program defends and whom it trusts, and [docs/migrate.md](docs/migrate.md) every check and what it leaves to the programs it calls.
 - **Elsewhere:** the indexer API ([api.indexer.piggygang.net](https://api.indexer.piggygang.net/v1/collections)) and the web apps aren't in this repository. Email a report about them to [info@piggygang.net](mailto:info@piggygang.net), as [the organization's policy](https://github.com/piggygang/.github/blob/main/SECURITY.md) says.

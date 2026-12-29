@@ -1,7 +1,7 @@
 [package]
-name = "piggy-swap-table"
+name = "migration-table"
 version = "0.1.0"
-description = "Builds the swap program's mint table from its sources, and checks it against the chain"
+description = "Builds the migration program's mint table from its sources, and checks it against the chain"
 repository = "https://github.com/piggygang/piggy-swap"
 license = "MIT"
 edition = "2021"

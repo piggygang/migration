@@ -56,7 +56,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("piggy-swap-{name}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("migration-{name}-{}", std::process::id()));
         // What an earlier run of the same process id left, if anything.
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
@@ -82,7 +82,7 @@ fn run(script: &str, fails: &str) -> Output {
         std::fs::copy(Path::new(ROOT).join(path), to).unwrap();
     };
     copy(&format!("scripts/{script}"));
-    copy("programs/piggy-swap/tests/fixtures/programs.json");
+    copy("programs/migration/tests/fixtures/programs.json");
 
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();

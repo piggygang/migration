@@ -1,4 +1,4 @@
-//! Piggy Gang swaps: one instruction, which burns two Piggy SOL Gang and
+//! Piggy Migration: one instruction, which burns two Piggy SOL Gang and
 //! creates one Piggy Gang, or does nothing. The program keeps no account, and
 //! has no settings and no admin (docs/design.md).
 
@@ -29,7 +29,7 @@ pub use cluster::{check_id, id, ID};
 pub use instructions::*;
 
 #[program]
-pub mod piggy_swap {
+pub mod migration {
     // Anchor's own way in: the handler names the accounts struct.
     #[allow(clippy::wildcard_imports)]
     use super::*;
@@ -41,12 +41,12 @@ pub mod piggy_swap {
     /// `nonce` picks the new piggy's address, which a caller draws at random:
     /// an address that somebody sent lamports to can't be created at, and
     /// another nonce is another address.
-    pub fn swap(
-        ctx: Context<Swap>,
+    pub fn migrate(
+        ctx: Context<Migrate>,
         burn_number: u16,
         upgrade_number: u16,
         nonce: u64,
     ) -> Result<()> {
-        instructions::swap::handle_swap(ctx, burn_number, upgrade_number, nonce)
+        instructions::migrate::handle_migrate(ctx, burn_number, upgrade_number, nonce)
     }
 }

@@ -1,4 +1,4 @@
-//! What the program refuses, check by check (docs/swap.md, "Checks"): each
+//! What the program refuses, check by check (docs/migrate.md, "Checks"): each
 //! refusal comes before anything is burned, and leaves everything as it was.
 
 use {
@@ -8,11 +8,11 @@ use {
             anchor_code, custom_error, failed_account, failed_program, load_program_at, Test,
             SYSVAR_INSTRUCTIONS,
         },
+        migrate::{assert_no_program_called, assert_refused_with, pair, pair_of, Pair},
         piggies::{
             approve, copy, freeze_delegated, mainnet_piggy, set_close_authority, token_account_at,
             Fixture, GIRL_GANG_1310, PIG_MUD_2, SOL_GANG_1, SOL_GANG_3, SOL_GANG_804,
         },
-        swap::{assert_no_program_called, assert_refused_with, pair, pair_of, Pair},
     },
     anchor_lang::{
         error::ErrorCode, prelude::Pubkey, solana_program::instruction::Instruction, system_program,
@@ -21,7 +21,7 @@ use {
         metadata::mpl_token_metadata::{self, errors::MplTokenMetadataError},
         token::spl_token,
     },
-    piggy_swap::{cluster::COLLECTION, error::SwapError},
+    migration::{cluster::COLLECTION, error::MigrationError},
     solana_keypair::Keypair,
     solana_signer::Signer,
 };
@@ -31,20 +31,20 @@ const ACCOUNT_FROZEN: u32 = 0x11;
 /// The Token program's `OwnerMismatch`: the signer isn't the one that may.
 const OWNER_MISMATCH: u32 = 0x4;
 
-/// The pair's swap, refused by one of Anchor's own checks on the account
+/// The pair's migration, refused by one of Anchor's own checks on the account
 /// `account`, before the program calls any other.
 fn refuse_at(pair: &mut Pair, instruction: Instruction, error: ErrorCode, account: &str) {
     let failed = pair.refuse(instruction, 1);
     let logs = failed.meta.pretty_logs();
     assert_eq!(custom_error(&failed), anchor_code(error), "{logs}");
-    assert_eq!(failed_program(&failed), piggy_swap::ID, "{logs}");
+    assert_eq!(failed_program(&failed), migration::ID, "{logs}");
     assert_eq!(failed_account(&failed).as_deref(), Some(account), "{logs}");
     assert_no_program_called(&failed);
 }
 
-/// The pair's swap, refused by the program's own `error` on the account
+/// The pair's migration, refused by the program's own `error` on the account
 /// `account`.
-fn refuse_as(pair: &mut Pair, instruction: Instruction, error: SwapError, account: &str) {
+fn refuse_as(pair: &mut Pair, instruction: Instruction, error: MigrationError, account: &str) {
     let failed = pair.refuse(instruction, 1);
     assert_refused_with(&failed, error);
     assert_eq!(
@@ -57,11 +57,11 @@ fn refuse_as(pair: &mut Pair, instruction: Instruction, error: SwapError, accoun
 
 // C1: the holder signed.
 
-/// C1: a swap that the holder didn't sign is nobody's to send.
+/// C1: a migration that the holder didn't sign is nobody's to send.
 #[test]
 fn the_holder_has_to_sign() {
     let mut pair = pair();
-    let mut instruction = pair.swap(1);
+    let mut instruction = pair.migrate(1);
     assert_eq!(instruction.accounts[0].pubkey, pair.holder.pubkey());
     instruction.accounts[0].is_signer = false;
     // The payer alone signs the transaction.
@@ -74,18 +74,18 @@ fn the_holder_has_to_sign() {
     assert_no_program_called(&failed);
 }
 
-/// Design §9: "Swap someone else's piggies: refused (C1, C5)." Whoever signs
-/// as the holder has to hold both piggies.
+/// Design §9: "Migrate someone else's piggies: refused (C1, C5)." Whoever
+/// signs as the holder has to hold both piggies.
 #[test]
-fn a_stranger_cannot_swap_a_holders_piggies() {
+fn a_stranger_cannot_migrate_a_holders_piggies() {
     let mut pair = pair();
     let stranger = pair.test.wallet();
     // The stranger signs as the holder, and names the holder's piggies. One
     // piggy that isn't the signer's is enough, in either role.
     let mut accounts = pair.accounts(1);
     accounts.holder = stranger.pubkey();
-    let failed = pair.refuse_signed_by(pair.swap_with(&accounts, 1), 1, &[&stranger]);
-    assert_refused_with(&failed, SwapError::NotTheHolders);
+    let failed = pair.refuse_signed_by(pair.migrate_with(&accounts, 1), 1, &[&stranger]);
+    assert_refused_with(&failed, MigrationError::NotTheHolders);
     assert_eq!(failed_account(&failed).as_deref(), Some("burn_token"));
 
     // A stranger with a piggy of its own, which tries to burn it next to the
@@ -95,17 +95,17 @@ fn a_stranger_cannot_swap_a_holders_piggies() {
     accounts.holder = stranger.pubkey();
     (accounts.burn_mint, accounts.burn_token) = (own.mint, own.token);
     (accounts.burn_metadata, accounts.burn_edition) = (own.metadata, own.edition);
-    let swap = crate::harness::swap_with(&accounts, own.number, pair.upgrade.number, 1);
-    let failed = pair.refuse_signed_by(swap, 1, &[&stranger]);
-    assert_refused_with(&failed, SwapError::NotTheHolders);
+    let instruction = crate::harness::migrate_with(&accounts, own.number, pair.upgrade.number, 1);
+    let failed = pair.refuse_signed_by(instruction, 1, &[&stranger]);
+    assert_refused_with(&failed, MigrationError::NotTheHolders);
     assert_eq!(failed_account(&failed).as_deref(), Some("upgrade_token"));
 }
 
-/// Design §9: "Swap someone else's piggies, including as an approved
+/// Design §9: "Migrate someone else's piggies, including as an approved
 /// delegate: refused (C1, C5)." Token Metadata's burn takes some delegates,
 /// and the program takes the token account's owner alone.
 #[test]
-fn an_approved_delegate_cannot_swap_a_holders_piggies() {
+fn an_approved_delegate_cannot_migrate_a_holders_piggies() {
     let mut pair = pair();
     let (holder, delegate) = (pair.holder.insecure_clone(), pair.test.wallet());
     // The holder lets the delegate move both piggies, as a listing does.
@@ -115,12 +115,12 @@ fn an_approved_delegate_cannot_swap_a_holders_piggies() {
 
     let mut accounts = pair.accounts(1);
     accounts.holder = delegate.pubkey();
-    let failed = pair.refuse_signed_by(pair.swap_with(&accounts, 1), 1, &[&delegate]);
-    assert_refused_with(&failed, SwapError::NotTheHolders);
+    let failed = pair.refuse_signed_by(pair.migrate_with(&accounts, 1), 1, &[&delegate]);
+    assert_refused_with(&failed, MigrationError::NotTheHolders);
 
-    // The holder's own swap still goes through: the approval is the
+    // The holder's own migration still goes through: the approval is the
     // holder's to give, and to end with the piggy.
-    pair.send(&[pair.swap(1)]);
+    pair.send(&[pair.migrate(1)]);
     assert!(pair.new_piggy(1).is_some());
 }
 
@@ -141,8 +141,8 @@ fn a_number_outside_the_table_is_refused() {
         (burn, u16::MAX),
         (0, 0),
     ] {
-        let swap = crate::harness::swap_with(&accounts, burn_number, upgrade_number, 1);
-        pair.refuse_with(swap, 1, SwapError::NumberOutOfRange);
+        let instruction = crate::harness::migrate_with(&accounts, burn_number, upgrade_number, 1);
+        pair.refuse_with(instruction, 1, MigrationError::NumberOutOfRange);
     }
 }
 
@@ -153,8 +153,8 @@ fn the_same_piggy_in_both_roles_is_refused() {
     // One number for both piggies: the two differ, and the numbers don't.
     let accounts = pair.accounts(1);
     for number in [pair.burn.number, pair.upgrade.number] {
-        let swap = crate::harness::swap_with(&accounts, number, number, 1);
-        pair.refuse_with(swap, 1, SwapError::SamePiggy);
+        let instruction = crate::harness::migrate_with(&accounts, number, number, 1);
+        pair.refuse_with(instruction, 1, MigrationError::SamePiggy);
     }
 
     // One piggy's accounts in both roles, under its own number twice.
@@ -162,20 +162,20 @@ fn the_same_piggy_in_both_roles_is_refused() {
     let mut accounts = pair.accounts(1);
     (accounts.burn_mint, accounts.burn_token) = (piggy.mint, piggy.token);
     (accounts.burn_metadata, accounts.burn_edition) = (piggy.metadata, piggy.edition);
-    let swap = crate::harness::swap_with(&accounts, piggy.number, piggy.number, 1);
+    let instruction = crate::harness::migrate_with(&accounts, piggy.number, piggy.number, 1);
     // Anchor is first: it takes no account twice that an instruction
     // writes, and the token account is one.
     refuse_at(
         &mut pair,
-        swap,
+        instruction,
         ErrorCode::ConstraintDuplicateMutableAccount,
         "upgrade_token",
     );
     // The same under its own number and the other piggy's.
-    let swap = crate::harness::swap_with(&accounts, pair.burn.number, piggy.number, 1);
+    let instruction = crate::harness::migrate_with(&accounts, pair.burn.number, piggy.number, 1);
     refuse_at(
         &mut pair,
-        swap,
+        instruction,
         ErrorCode::ConstraintDuplicateMutableAccount,
         "upgrade_token",
     );
@@ -186,10 +186,10 @@ fn the_same_piggy_in_both_roles_is_refused() {
     let second = Keypair::new().pubkey();
     token_account_at(&mut pair.test, second, piggy.mint, pair.holder.pubkey(), 1);
     accounts.burn_token = second;
-    let swap = crate::harness::swap_with(&accounts, piggy.number, piggy.number, 1);
-    pair.refuse_with(swap, 1, SwapError::SamePiggy);
-    let swap = crate::harness::swap_with(&accounts, pair.burn.number, piggy.number, 1);
-    pair.refuse_with(swap, 1, SwapError::WrongMint);
+    let instruction = crate::harness::migrate_with(&accounts, piggy.number, piggy.number, 1);
+    pair.refuse_with(instruction, 1, MigrationError::SamePiggy);
+    let instruction = crate::harness::migrate_with(&accounts, pair.burn.number, piggy.number, 1);
+    pair.refuse_with(instruction, 1, MigrationError::WrongMint);
 }
 
 // C3: each mint is the one the table lists under that number.
@@ -211,8 +211,8 @@ fn a_real_mint_under_the_wrong_number_is_refused() {
         (burn, upgrade + 1),
         (burn, 10_000),
     ] {
-        let swap = crate::harness::swap_with(&accounts, burn_number, upgrade_number, 1);
-        pair.refuse_with(swap, 1, SwapError::WrongMint);
+        let instruction = crate::harness::migrate_with(&accounts, burn_number, upgrade_number, 1);
+        pair.refuse_with(instruction, 1, MigrationError::WrongMint);
     }
 }
 
@@ -233,12 +233,12 @@ fn refuse_what_is_no_piggy(other: &Fixture) {
             (pair.burn.number, pair.upgrade.number)
         };
         for number in [fake, 2, 804, 5_000, 10_000] {
-            let swap = if as_burn {
-                crate::harness::swap_with(&accounts, number, real, 1)
+            let instruction = if as_burn {
+                crate::harness::migrate_with(&accounts, number, real, 1)
             } else {
-                crate::harness::swap_with(&accounts, real, number, 1)
+                crate::harness::migrate_with(&accounts, real, number, 1)
             };
-            pair.refuse_with(swap, 1, SwapError::WrongMint);
+            pair.refuse_with(instruction, 1, MigrationError::WrongMint);
         }
     }
 }
@@ -276,7 +276,7 @@ fn a_copy_with_a_piggys_name_is_refused() {
         } else {
             pair.upgrade = fake;
         }
-        pair.refuse_with(pair.swap(1), 1, SwapError::WrongMint);
+        pair.refuse_with(pair.migrate(1), 1, MigrationError::WrongMint);
     }
 }
 
@@ -286,7 +286,7 @@ fn a_copy_with_a_piggys_name_is_refused() {
 #[test]
 fn a_piggy_without_new_art_cannot_be_upgraded() {
     let mut pair = pair_of(&SOL_GANG_3, &SOL_GANG_804);
-    pair.refuse_with(pair.swap(1), 1, SwapError::NoArt);
+    pair.refuse_with(pair.migrate(1), 1, MigrationError::NoArt);
 }
 
 // C5: each token account belongs to the holder, is for that mint and holds
@@ -310,23 +310,28 @@ fn a_piggy_in_escrow_is_refused() {
             "upgrade_token"
         };
         // With its own empty account, and with the escrow's.
-        let swap = pair.swap(1);
-        refuse_as(&mut pair, swap, SwapError::NotOneToken, account);
+        let instruction = pair.migrate(1);
+        refuse_as(&mut pair, instruction, MigrationError::NotOneToken, account);
         let mut accounts = pair.accounts(1);
         if in_escrow.number == pair.burn.number {
             accounts.burn_token = piggy.token;
         } else {
             accounts.upgrade_token = piggy.token;
         }
-        let swap = pair.swap_with(&accounts, 1);
-        refuse_as(&mut pair, swap, SwapError::NotTheHolders, account);
+        let instruction = pair.migrate_with(&accounts, 1);
+        refuse_as(
+            &mut pair,
+            instruction,
+            MigrationError::NotTheHolders,
+            account,
+        );
     }
 }
 
 /// Design §9: "A piggy in a frozen token account: refused, nothing burned."
 /// A piggy that is locked in its holder's wallet: the holder's own, and
 /// frozen for a delegate. The Token program refuses to burn it, and what the
-/// swap burned before it is undone.
+/// migration burned before it is undone.
 #[test]
 fn a_piggy_in_a_frozen_token_account_is_refused() {
     for frozen_is_burned in [true, false] {
@@ -347,7 +352,7 @@ fn a_piggy_in_a_frozen_token_account_is_refused() {
         let account = crate::piggies::token_account(&pair.test, &frozen.token).unwrap();
         assert_eq!(account.state, spl_token::state::AccountState::Frozen);
 
-        let failed = pair.refuse(pair.swap(1), 1);
+        let failed = pair.refuse(pair.migrate(1), 1);
         assert_eq!(custom_error(&failed), ACCOUNT_FROZEN);
         assert_eq!(failed_program(&failed), spl_token::ID);
         // The other piggy's burn ran first when the upgraded one is frozen,
@@ -371,16 +376,21 @@ fn a_token_account_for_another_mint_is_refused() {
     let third = mainnet_piggy(&mut pair.test, &SOL_GANG_804, pair.holder.pubkey());
     let mut accounts = pair.accounts(1);
     accounts.burn_token = third.token;
-    let swap = pair.swap_with(&accounts, 1);
-    refuse_as(&mut pair, swap, SwapError::TokenOfAnotherMint, "burn_token");
+    let instruction = pair.migrate_with(&accounts, 1);
+    refuse_as(
+        &mut pair,
+        instruction,
+        MigrationError::TokenOfAnotherMint,
+        "burn_token",
+    );
 
     let mut accounts = pair.accounts(1);
     accounts.upgrade_token = third.token;
-    let swap = pair.swap_with(&accounts, 1);
+    let instruction = pair.migrate_with(&accounts, 1);
     refuse_as(
         &mut pair,
-        swap,
-        SwapError::TokenOfAnotherMint,
+        instruction,
+        MigrationError::TokenOfAnotherMint,
         "upgrade_token",
     );
 
@@ -389,10 +399,10 @@ fn a_token_account_for_another_mint_is_refused() {
     for token in [pair.burn.token, pair.upgrade.token] {
         let mut accounts = pair.accounts(1);
         (accounts.burn_token, accounts.upgrade_token) = (token, token);
-        let swap = pair.swap_with(&accounts, 1);
+        let instruction = pair.migrate_with(&accounts, 1);
         refuse_at(
             &mut pair,
-            swap,
+            instruction,
             ErrorCode::ConstraintDuplicateMutableAccount,
             "upgrade_token",
         );
@@ -408,10 +418,10 @@ fn an_account_that_is_no_token_account_is_refused() {
     for other in [pair.burn.metadata, pair.holder.pubkey()] {
         let mut accounts = pair.accounts(1);
         accounts.burn_token = other;
-        let swap = pair.swap_with(&accounts, 1);
+        let instruction = pair.migrate_with(&accounts, 1);
         refuse_at(
             &mut pair,
-            swap,
+            instruction,
             ErrorCode::AccountOwnedByWrongProgram,
             "burn_token",
         );
@@ -419,10 +429,10 @@ fn an_account_that_is_no_token_account_is_refused() {
     // An address that holds nothing.
     let mut accounts = pair.accounts(1);
     accounts.upgrade_token = Keypair::new().pubkey();
-    let swap = pair.swap_with(&accounts, 1);
+    let instruction = pair.migrate_with(&accounts, 1);
     refuse_at(
         &mut pair,
-        swap,
+        instruction,
         ErrorCode::AccountNotInitialized,
         "upgrade_token",
     );
@@ -441,7 +451,7 @@ fn a_token_account_that_its_holder_cannot_close_is_refused() {
             &[set_close_authority(piggy.token, holder.pubkey(), other)],
             &[&holder],
         );
-        let failed = pair.refuse(pair.swap(1), 1);
+        let failed = pair.refuse(pair.migrate(1), 1);
         assert_eq!(custom_error(&failed), OWNER_MISMATCH);
         assert_eq!(failed_program(&failed), spl_token::ID);
     }
@@ -456,11 +466,11 @@ fn token_metadata_holds_the_metadata_and_the_edition_to_the_mint() {
     let (burn, upgrade) = (pair.burn, pair.upgrade);
     let wallet = pair.holder.pubkey();
 
-    let mut refuse = |change: &dyn Fn(&mut piggy_swap::accounts::Swap),
+    let mut refuse = |change: &dyn Fn(&mut migration::accounts::Migrate),
                       error: MplTokenMetadataError| {
         let mut accounts = pair.accounts(1);
         change(&mut accounts);
-        let failed = pair.refuse(pair.swap_with(&accounts, 1), 1);
+        let failed = pair.refuse(pair.migrate_with(&accounts, 1), 1);
         let logs = failed.meta.pretty_logs();
         assert_eq!(failed_program(&failed), mpl_token_metadata::ID, "{logs}");
         assert_eq!(custom_error(&failed), error as u32, "{logs}");
@@ -530,8 +540,13 @@ fn another_collection_is_refused() {
     for collection in [other, copy] {
         let mut accounts = pair.accounts(1);
         accounts.collection = collection;
-        let swap = pair.swap_with(&accounts, 1);
-        refuse_as(&mut pair, swap, SwapError::WrongCollection, "collection");
+        let instruction = pair.migrate_with(&accounts, 1);
+        refuse_as(
+            &mut pair,
+            instruction,
+            MigrationError::WrongCollection,
+            "collection",
+        );
     }
 }
 
@@ -555,20 +570,20 @@ fn a_fake_program_is_refused() {
 
     let mut accounts = pair.accounts(1);
     accounts.mpl_core_program = fake_core;
-    let swap = pair.swap_with(&accounts, 1);
+    let instruction = pair.migrate_with(&accounts, 1);
     refuse_at(
         &mut pair,
-        swap,
+        instruction,
         ErrorCode::InvalidProgramId,
         "mpl_core_program",
     );
 
     let mut accounts = pair.accounts(1);
     accounts.token_metadata_program = fake_token_metadata;
-    let swap = pair.swap_with(&accounts, 1);
+    let instruction = pair.migrate_with(&accounts, 1);
     refuse_at(
         &mut pair,
-        swap,
+        instruction,
         ErrorCode::InvalidProgramId,
         "token_metadata_program",
     );
@@ -577,20 +592,20 @@ fn a_fake_program_is_refused() {
     // program's: each of the real ones in the other's.
     let mut accounts = pair.accounts(1);
     accounts.token_program = system_program::ID;
-    let swap = pair.swap_with(&accounts, 1);
+    let instruction = pair.migrate_with(&accounts, 1);
     refuse_at(
         &mut pair,
-        swap,
+        instruction,
         ErrorCode::InvalidProgramId,
         "token_program",
     );
 
     let mut accounts = pair.accounts(1);
     accounts.system_program = spl_token::ID;
-    let swap = pair.swap_with(&accounts, 1);
+    let instruction = pair.migrate_with(&accounts, 1);
     refuse_at(
         &mut pair,
-        swap,
+        instruction,
         ErrorCode::InvalidProgramId,
         "system_program",
     );
@@ -599,10 +614,10 @@ fn a_fake_program_is_refused() {
     let mut accounts = pair.accounts(1);
     accounts.mpl_core_program = mpl_token_metadata::ID;
     accounts.token_metadata_program = mpl_core::ID;
-    let swap = pair.swap_with(&accounts, 1);
+    let instruction = pair.migrate_with(&accounts, 1);
     refuse_at(
         &mut pair,
-        swap,
+        instruction,
         ErrorCode::InvalidProgramId,
         "mpl_core_program",
     );
@@ -617,10 +632,10 @@ fn another_sysvar_is_refused() {
     assert_ne!(clock, SYSVAR_INSTRUCTIONS);
     let mut accounts = pair.accounts(1);
     accounts.sysvar_instructions = clock;
-    let swap = pair.swap_with(&accounts, 1);
+    let instruction = pair.migrate_with(&accounts, 1);
     refuse_at(
         &mut pair,
-        swap,
+        instruction,
         ErrorCode::ConstraintAddress,
         "sysvar_instructions",
     );
@@ -641,8 +656,13 @@ fn the_program_signs_for_its_own_two_addresses_only() {
     ] {
         let mut accounts = pair.accounts(1);
         accounts.delegate = other;
-        let swap = pair.swap_with(&accounts, 1);
-        refuse_at(&mut pair, swap, ErrorCode::ConstraintSeeds, "delegate");
+        let instruction = pair.migrate_with(&accounts, 1);
+        refuse_at(
+            &mut pair,
+            instruction,
+            ErrorCode::ConstraintSeeds,
+            "delegate",
+        );
     }
     // Anything else in the new piggy's place: another nonce's address, the
     // burned piggy's address for this nonce, the delegate's, and an address
@@ -655,12 +675,12 @@ fn the_program_signs_for_its_own_two_addresses_only() {
     ] {
         let mut accounts = pair.accounts(1);
         accounts.asset = other;
-        let swap = pair.swap_with(&accounts, 1);
-        refuse_at(&mut pair, swap, ErrorCode::ConstraintSeeds, "asset");
+        let instruction = pair.migrate_with(&accounts, 1);
+        refuse_at(&mut pair, instruction, ErrorCode::ConstraintSeeds, "asset");
     }
 }
 
-/// A holder with nothing but a wallet has nothing to swap: the fixtures put
+/// A holder with nothing but a wallet has nothing to migrate: the fixtures put
 /// every piggy somewhere, and a mint alone is no piggy.
 #[test]
 fn a_holder_without_the_piggies_is_refused() {
@@ -675,6 +695,6 @@ fn a_holder_without_the_piggies_is_refused() {
         burn,
         upgrade,
     };
-    let failed = pair.refuse(pair.swap(1), 1);
-    assert_refused_with(&failed, SwapError::NotTheHolders);
+    let failed = pair.refuse(pair.migrate(1), 1);
+    assert_refused_with(&failed, MigrationError::NotTheHolders);
 }

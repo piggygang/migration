@@ -1,11 +1,12 @@
 //! mpl-core as the tests need it: reading Piggy Gang's collection and a new
 //! piggy the way mpl-core does, and the root's instructions that open and
-//! close swaps. The instructions come from the crate's builders, and the
+//! close migrations. The instructions come from the crate's builders, and the
 //! program is the one mainnet runs.
 
 use {
     crate::harness::{delegate, Test},
     anchor_lang::{prelude::Pubkey, solana_program::instruction::Instruction},
+    migration::cluster::COLLECTION,
     mpl_core::{
         instructions::{
             AddCollectionPluginV1Builder, CreateCollectionV2Builder,
@@ -14,7 +15,6 @@ use {
         types::{Plugin, PluginType, UpdateDelegate},
         Asset, Collection,
     },
-    piggy_swap::cluster::COLLECTION,
     solana_keypair::Keypair,
     solana_signer::Signer,
 };
@@ -33,7 +33,7 @@ pub fn collection_at(test: &Test, address: &Pubkey) -> Box<Collection> {
 
 /// The addresses that the collection's UpdateDelegate plugin names as its
 /// additional delegates, or `None` while the collection has no such plugin:
-/// swaps are open while this is the program's delegate address alone.
+/// migrations are open while this is the program's delegate address alone.
 pub fn delegates(test: &Test) -> Option<Vec<Pubkey>> {
     collection(test)
         .plugin_list
@@ -49,7 +49,7 @@ pub fn asset_at(test: &Test, address: &Pubkey) -> Option<Box<Asset>> {
     Some(Asset::deserialize(&account.data).unwrap())
 }
 
-/// mpl-core's `AddCollectionPluginV1`, as `root` opens swaps with it: the
+/// mpl-core's `AddCollectionPluginV1`, as `root` opens migrations with it: the
 /// UpdateDelegate plugin, with the program's delegate address as its one
 /// additional delegate. No authority is named for the plugin, so it stays
 /// with the collection's update authority. `payer` pays for the collection's
@@ -75,9 +75,9 @@ pub fn add_update_delegate_to(
         .instruction()
 }
 
-/// mpl-core's `RemoveCollectionPluginV1`, as `root` closes swaps with it: the
-/// UpdateDelegate plugin goes, and every delegate with it. `payer` gets the
-/// rent that the collection no longer needs.
+/// mpl-core's `RemoveCollectionPluginV1`, as `root` closes migrations with it:
+/// the UpdateDelegate plugin goes, and every delegate with it. `payer` gets
+/// the rent that the collection no longer needs.
 pub fn remove_update_delegate(root: Pubkey, payer: Pubkey) -> Instruction {
     RemoveCollectionPluginV1Builder::new()
         .collection(COLLECTION)

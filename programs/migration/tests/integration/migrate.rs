@@ -1,12 +1,12 @@
-//! A swap that goes through: what it burns, what it creates, what it leaves
-//! alone, and what it costs.
+//! A migration that goes through: what it burns, what it creates, what it
+//! leaves alone, and what it costs.
 
 use {
     crate::{
         core,
         harness::{
-            self, asset_with_bump, compute_budget, custom_error, delegate, failed_program, swap,
-            swap_accounts, swap_with, Sent, Test, LAMPORTS_PER_SOL,
+            self, asset_with_bump, compute_budget, custom_error, delegate, failed_program, migrate,
+            migrate_accounts, migrate_with, Sent, Test, LAMPORTS_PER_SOL,
         },
         piggies::{
             certified_collection, collection_size, is_burned, mainnet_piggy, metadata,
@@ -19,8 +19,8 @@ use {
         self, accounts::Metadata, errors::MplTokenMetadataError,
     },
     litesvm::types::FailedTransactionMetadata,
+    migration::{cluster::COLLECTION, constants::DELEGATE_SEED, error::MigrationError},
     mpl_core::types::UpdateAuthority,
-    piggy_swap::{cluster::COLLECTION, constants::DELEGATE_SEED, error::SwapError},
     solana_account::Account,
     solana_keypair::Keypair,
     solana_signer::Signer,
@@ -36,28 +36,28 @@ pub const CORE_CREATE_FEE: u64 = 1_500_000;
 /// two bytes and whose URI is 70. Each further digit of a number is a byte.
 pub const NEW_PIGGY_BYTES: usize = 147;
 
-/// The bytes of a swap as a wallet sends it, with its compute limit and its
-/// priority fee, while neither piggy is verified into a collection
-/// (docs/swap.md, "Size and compute").
-pub const SWAP_BYTES: usize = 772;
+/// The bytes of a migration as a wallet sends it, with its compute limit and
+/// its priority fee, while neither piggy is verified into a collection
+/// (docs/migrate.md, "Size and compute").
+pub const MIGRATION_BYTES: usize = 772;
 /// The same once a piggy is verified into its collection, or both are: the
 /// collection's metadata is one more account.
-pub const VERIFIED_SWAP_BYTES: usize = 804;
+pub const VERIFIED_MIGRATION_BYTES: usize = 804;
 
-/// A swap's compute when each of its two addresses is found at the first
-/// try (docs/swap.md, "Size and compute").
-pub const SWAP_UNITS: u64 = 90_334;
-/// More compute than a swap uses, with room for the tries its two addresses
-/// can take (docs/swap.md, "Size and compute"). A transaction with one such
-/// instruction gets 200,000 units without asking.
-pub const SWAP_UNITS_BOUND: u64 = 125_000;
+/// A migration's compute when each of its two addresses is found at the first
+/// try (docs/migrate.md, "Size and compute").
+pub const MIGRATION_UNITS: u64 = 90_336;
+/// More compute than a migration uses, with room for the tries its two
+/// addresses can take (docs/migrate.md, "Size and compute"). A transaction
+/// with one such instruction gets 200,000 units without asking.
+pub const MIGRATION_UNITS_BOUND: u64 = 125_000;
 /// What `find_program_address` costs for every address it tries after the
 /// first: it tries the bump 255 first, and half of all addresses need a
 /// further try.
 pub const UNITS_PER_TRY: u64 = 1_500;
 
 /// A holder with two Piggy SOL Gang as mainnet has them, one to burn and one
-/// to upgrade, once swaps are open.
+/// to upgrade, once migrations are open.
 pub struct Pair {
     pub test: Test,
     pub holder: Keypair,
@@ -70,7 +70,7 @@ pub fn pair() -> Pair {
     pair_of(&SOL_GANG_3, &SOL_GANG_1)
 }
 
-/// A holder with `burn` and `upgrade` among the fixtures, once swaps are
+/// A holder with `burn` and `upgrade` among the fixtures, once migrations are
 /// open.
 pub fn pair_of(burn: &Fixture, upgrade: &Fixture) -> Pair {
     Pair::in_test(Test::open(), burn, upgrade)
@@ -90,19 +90,19 @@ impl Pair {
         }
     }
 
-    /// The holder's swap of its two piggies, as the app builds it.
-    pub fn swap(&self, nonce: u64) -> Instruction {
-        swap(self.holder.pubkey(), &self.burn, &self.upgrade, nonce)
+    /// The holder's migration of its two piggies, as the app builds it.
+    pub fn migrate(&self, nonce: u64) -> Instruction {
+        migrate(self.holder.pubkey(), &self.burn, &self.upgrade, nonce)
     }
 
-    /// The accounts of that swap, for a test that changes one.
-    pub fn accounts(&self, nonce: u64) -> piggy_swap::accounts::Swap {
-        swap_accounts(self.holder.pubkey(), &self.burn, &self.upgrade, nonce)
+    /// The accounts of that migration, for a test that changes one.
+    pub fn accounts(&self, nonce: u64) -> migration::accounts::Migrate {
+        migrate_accounts(self.holder.pubkey(), &self.burn, &self.upgrade, nonce)
     }
 
-    /// The swap with `accounts`, under the piggies' own numbers.
-    pub fn swap_with(&self, accounts: &piggy_swap::accounts::Swap, nonce: u64) -> Instruction {
-        swap_with(accounts, self.burn.number, self.upgrade.number, nonce)
+    /// The migration with `accounts`, under the piggies' own numbers.
+    pub fn migrate_with(&self, accounts: &migration::accounts::Migrate, nonce: u64) -> Instruction {
+        migrate_with(accounts, self.burn.number, self.upgrade.number, nonce)
     }
 
     /// Sends `instructions` as the holder does: it pays the fee, and is the
@@ -118,8 +118,9 @@ impl Pair {
         core::asset_at(&self.test, &harness::asset(&self.upgrade.mint, nonce))
     }
 
-    /// Everything a swap with `nonce` could change: both piggies' accounts,
-    /// the collection, the new piggy's address and the holder's balance.
+    /// Everything a migration with `nonce` could change: both piggies'
+    /// accounts, the collection, the new piggy's address and the holder's
+    /// balance.
     pub fn state(&self, nonce: u64) -> BTreeMap<Pubkey, Option<Account>> {
         let addresses: Vec<Pubkey> = self
             .burn
@@ -161,14 +162,14 @@ impl Pair {
         assert_eq!(
             self.state(nonce),
             before,
-            "a refused swap changed something"
+            "a refused migration changed something"
         );
         failed
     }
 
-    /// `refuse` for a swap that the program itself refuses with `error`,
+    /// `refuse` for a migration that the program itself refuses with `error`,
     /// before it calls any other program.
-    pub fn refuse_with(&mut self, instruction: Instruction, nonce: u64, error: SwapError) {
+    pub fn refuse_with(&mut self, instruction: Instruction, nonce: u64, error: MigrationError) {
         let failed = self.refuse(instruction, nonce);
         assert_refused_with(&failed, error);
     }
@@ -176,10 +177,10 @@ impl Pair {
 
 /// `failed` is the program's own refusal with `error`: it started in the
 /// program, which had called no other program by then.
-pub fn assert_refused_with(failed: &FailedTransactionMetadata, error: SwapError) {
+pub fn assert_refused_with(failed: &FailedTransactionMetadata, error: MigrationError) {
     let logs = failed.meta.pretty_logs();
     assert_eq!(custom_error(failed), harness::code(error), "{logs}");
-    assert_eq!(failed_program(failed), piggy_swap::ID, "{logs}");
+    assert_eq!(failed_program(failed), migration::ID, "{logs}");
     assert_no_program_called(failed);
 }
 
@@ -199,12 +200,12 @@ fn lamports(test: &Test, addresses: &[Pubkey]) -> u64 {
 }
 
 #[test]
-fn a_swap_burns_two_piggies_and_creates_one() {
+fn a_migration_burns_two_piggies_and_creates_one() {
     let mut pair = pair();
     let (holder, nonce) = (pair.holder.pubkey(), 7);
     assert!(pair.new_piggy(nonce).is_none());
 
-    pair.send(&[pair.swap(nonce)]);
+    pair.send(&[pair.migrate(nonce)]);
 
     // Both piggies are burned: nothing issued, and the token account, the
     // metadata and the edition of each closed.
@@ -234,7 +235,7 @@ fn a_swap_burns_two_piggies_and_creates_one() {
 fn the_new_piggy_is_the_upgraded_one() {
     // The same two piggies, the other way round: #1 burned, #3 upgraded.
     let mut pair = pair_of(&SOL_GANG_1, &SOL_GANG_3);
-    pair.send(&[pair.swap(1)]);
+    pair.send(&[pair.migrate(1)]);
     let piggy = pair.new_piggy(1).unwrap();
     assert_eq!(piggy.base.name, "#3");
     assert_eq!(
@@ -257,18 +258,18 @@ fn the_holder_signs_alone_and_every_lamport_is_accounted_for() {
     let mints = lamports(&pair.test, &[pair.burn.mint, pair.upgrade.mint]);
     let (before, collection) = (pair.test.lamports(&holder), pair.test.lamports(&COLLECTION));
 
-    // The holder is the swap's one signer, and `send` signs with the holder
-    // alone: the delegate and the new piggy's address are the program's,
-    // which signs for them inside.
-    let swap = pair.swap(nonce);
-    let signers: Vec<Pubkey> = swap
+    // The holder is the migration's one signer, and `send` signs with the
+    // holder alone: the delegate and the new piggy's address are the
+    // program's, which signs for them inside.
+    let instruction = pair.migrate(nonce);
+    let signers: Vec<Pubkey> = instruction
         .accounts
         .iter()
         .filter(|meta| meta.is_signer)
         .map(|meta| meta.pubkey)
         .collect();
     assert_eq!(signers, [holder]);
-    pair.send(&[swap]);
+    pair.send(&[instruction]);
     let asset = harness::asset(&pair.upgrade.mint, nonce);
     let rent = pair.test.lamports(&asset);
 
@@ -307,30 +308,30 @@ fn the_holder_signs_alone_and_every_lamport_is_accounted_for() {
 
 /// Design §7: the transaction fits, with a compute limit and a priority fee.
 #[test]
-fn a_swap_fits_a_transaction() {
+fn a_migration_fits_a_transaction() {
     let mut pair = pair();
     let [limit, price] = compute_budget(200_000, 10_000);
-    let sent = pair.send(&[limit, price, pair.swap(1)]);
-    assert_eq!(sent.bytes, SWAP_BYTES);
+    let sent = pair.send(&[limit, price, pair.migrate(1)]);
+    assert_eq!(sent.bytes, MIGRATION_BYTES);
     assert!(pair.new_piggy(1).is_some());
 }
 
-/// Design §7: what a swap's compute comes to. `--nocapture` prints it.
+/// Design §7: what a migration's compute comes to. `--nocapture` prints it.
 #[test]
-fn a_swaps_compute() {
+fn a_migrations_compute() {
     let mut pair = pair();
     let nonce = 1;
-    let sent = pair.send(&[pair.swap(nonce)]);
+    let sent = pair.send(&[pair.migrate(nonce)]);
     // The program searches for two addresses, the delegate's and the new
     // piggy's, and each bump below 255 is a further try. The delegate's is
     // the same in every run. The new piggy's is this mint's and this
     // nonce's, so this test's figure is the same in every run too.
-    let (_, delegate_bump) = Pubkey::find_program_address(&[DELEGATE_SEED], &piggy_swap::ID);
+    let (_, delegate_bump) = Pubkey::find_program_address(&[DELEGATE_SEED], &migration::ID);
     let (_, asset_bump) = asset_with_bump(&pair.upgrade.mint, nonce);
     let tries = u64::from(255 - delegate_bump) + u64::from(255 - asset_bump);
     let units = sent.units();
     println!(
-        "a swap: {units} units, {} of them for {tries} further tries of its two addresses",
+        "a migration: {units} units, {} of them for {tries} further tries of its two addresses",
         tries * UNITS_PER_TRY
     );
     // Without the further tries: both burns, the create and the program's
@@ -338,12 +339,12 @@ fn a_swaps_compute() {
     // are the holder's of this run: a few dozen units either way.
     let base = units - tries * UNITS_PER_TRY;
     assert!(
-        (SWAP_UNITS..SWAP_UNITS + 100).contains(&base),
+        (MIGRATION_UNITS..MIGRATION_UNITS + 100).contains(&base),
         "{base} units"
     );
-    // With more tries than a swap is ever likely to need: one address in a
+    // With more tries than a migration is ever likely to need: one address in a
     // million takes twenty.
-    assert!(base + 20 * UNITS_PER_TRY < SWAP_UNITS_BOUND);
+    assert!(base + 20 * UNITS_PER_TRY < MIGRATION_UNITS_BOUND);
 }
 
 /// Design §9: "Upgrade one of the 79 without art: refused. Burning it works."
@@ -351,7 +352,7 @@ fn a_swaps_compute() {
 #[test]
 fn a_piggy_without_new_art_can_be_the_one_burned() {
     let mut pair = pair_of(&SOL_GANG_804, &SOL_GANG_1);
-    pair.send(&[pair.swap(1)]);
+    pair.send(&[pair.migrate(1)]);
     assert!(is_burned(&pair.test, &pair.burn));
     assert!(is_burned(&pair.test, &pair.upgrade));
     assert_eq!(pair.new_piggy(1).unwrap().base.name, "#1");
@@ -359,7 +360,7 @@ fn a_piggy_without_new_art_can_be_the_one_burned() {
 
 /// Design §9: "One of the 16 live PSG with no token standard set: works."
 #[test]
-fn a_piggy_without_a_token_standard_swaps_in_either_role() {
+fn a_piggy_without_a_token_standard_migrates_in_either_role() {
     for (burn, upgrade, name) in [
         (&SOL_GANG_3, &SOL_GANG_195, "#195"),
         (&SOL_GANG_195, &SOL_GANG_1, "#1"),
@@ -377,7 +378,7 @@ fn a_piggy_without_a_token_standard_swaps_in_either_role() {
             .count();
         assert_eq!(without, 1);
 
-        pair.send(&[pair.swap(1)]);
+        pair.send(&[pair.migrate(1)]);
         assert!(is_burned(&pair.test, &pair.burn));
         assert!(is_burned(&pair.test, &pair.upgrade));
         assert_eq!(pair.new_piggy(1).unwrap().base.name, name);
@@ -405,7 +406,7 @@ fn verified_pair(burn: bool, upgrade: bool) -> (Pair, Pubkey) {
 /// Design §9: "PSG verified into its collection, and not yet verified: both
 /// work." A pair can hold both states while the team verifies in batches.
 #[test]
-fn verified_and_unverified_piggies_swap() {
+fn verified_and_unverified_piggies_migrate() {
     for (burn, upgrade) in [(true, true), (true, false), (false, true), (false, false)] {
         let (mut pair, collection) = verified_pair(burn, upgrade);
         let collection_metadata = Metadata::find_pda(&collection).0;
@@ -414,7 +415,7 @@ fn verified_and_unverified_piggies_swap() {
         accounts.upgrade_collection_metadata = upgrade.then_some(collection_metadata);
 
         let [limit, price] = compute_budget(200_000, 10_000);
-        let sent = pair.send(&[limit, price, pair.swap_with(&accounts, 1)]);
+        let sent = pair.send(&[limit, price, pair.migrate_with(&accounts, 1)]);
 
         assert!(is_burned(&pair.test, &pair.burn));
         assert!(is_burned(&pair.test, &pair.upgrade));
@@ -424,23 +425,23 @@ fn verified_and_unverified_piggies_swap() {
         // The collection's metadata is one more account, whether one piggy
         // is verified or both.
         let bytes = if burn || upgrade {
-            VERIFIED_SWAP_BYTES
+            VERIFIED_MIGRATION_BYTES
         } else {
-            SWAP_BYTES
+            MIGRATION_BYTES
         };
         assert_eq!(sent.bytes, bytes);
     }
 }
 
 /// Token Metadata asks for the collection's metadata when a piggy is
-/// verified into one. A swap that leaves it out, or brings another, fails in
-/// Token Metadata, and burns nothing.
+/// verified into one. A migration that leaves it out, or brings another,
+/// fails in Token Metadata, and burns nothing.
 #[test]
 fn a_verified_piggy_needs_its_collections_metadata() {
     // Without it, for a verified piggy in either role, and for both.
     for (burn, upgrade) in [(true, false), (false, true), (true, true)] {
         let (mut pair, _) = verified_pair(burn, upgrade);
-        let failed = pair.refuse(pair.swap(1), 1);
+        let failed = pair.refuse(pair.migrate(1), 1);
         assert_eq!(
             custom_error(&failed),
             MplTokenMetadataError::MissingCollectionMetadata as u32
@@ -455,7 +456,7 @@ fn a_verified_piggy_needs_its_collections_metadata() {
         let mut accounts = pair.accounts(1);
         accounts.burn_collection_metadata = Some(wrong);
         accounts.upgrade_collection_metadata = Some(wrong);
-        let failed = pair.refuse(pair.swap_with(&accounts, 1), 1);
+        let failed = pair.refuse(pair.migrate_with(&accounts, 1), 1);
         assert_eq!(
             custom_error(&failed),
             MplTokenMetadataError::NotAMemberOfCollection as u32
@@ -477,14 +478,14 @@ fn the_collections_metadata_is_ignored_for_an_unverified_piggy() {
         let mut accounts = pair.accounts(1);
         accounts.burn_collection_metadata = Some(collection_metadata);
         accounts.upgrade_collection_metadata = Some(collection_metadata);
-        pair.send(&[pair.swap_with(&accounts, 1)]);
+        pair.send(&[pair.migrate_with(&accounts, 1)]);
         assert!(is_burned(&pair.test, &pair.burn));
         assert!(is_burned(&pair.test, &pair.upgrade));
         assert_eq!(collection_size(&pair.test, &collection), 0);
     }
 
     // Neither piggy verified, and a collection with another member: it
-    // counts that member before the swap, and after.
+    // counts that member before the migration, and after.
     let (mut pair, collection) = verified_pair(false, false);
     let member = mainnet_piggy(&mut pair.test, &SOL_GANG_804, pair.holder.pubkey());
     verify_into(&mut pair.test, &member, collection);
@@ -493,22 +494,22 @@ fn the_collections_metadata_is_ignored_for_an_unverified_piggy() {
     let mut accounts = pair.accounts(1);
     accounts.burn_collection_metadata = Some(collection_metadata);
     accounts.upgrade_collection_metadata = Some(collection_metadata);
-    pair.send(&[pair.swap_with(&accounts, 1)]);
+    pair.send(&[pair.migrate_with(&accounts, 1)]);
     assert!(is_burned(&pair.test, &pair.burn));
     assert!(is_burned(&pair.test, &pair.upgrade));
     assert_eq!(collection_size(&pair.test, &collection), 1);
 }
 
-/// Design §5: a piggy can't be swapped twice with two nonces, because the
-/// first swap burns it.
+/// Design §5: a piggy can't be migrated twice with two nonces, because the
+/// first migration burns it.
 #[test]
-fn a_piggy_swaps_once() {
+fn a_piggy_migrates_once() {
     let mut pair = pair();
-    pair.send(&[pair.swap(1)]);
-    // The same swap again, to the same address and to another: the token
+    pair.send(&[pair.migrate(1)]);
+    // The same migration again, to the same address and to another: the token
     // accounts are gone, so Anchor finds no account of the Token program's.
     for nonce in [1, 2] {
-        let failed = pair.refuse(pair.swap(nonce), nonce);
+        let failed = pair.refuse(pair.migrate(nonce), nonce);
         assert_eq!(
             custom_error(&failed),
             harness::anchor_code(anchor_lang::error::ErrorCode::AccountNotInitialized)
@@ -523,7 +524,7 @@ fn a_piggy_swaps_once() {
     for piggy in [pair.burn, pair.upgrade] {
         token_account_at(&mut pair.test, piggy.token, piggy.mint, holder, 0);
     }
-    pair.refuse_with(pair.swap(2), 2, SwapError::NotOneToken);
+    pair.refuse_with(pair.migrate(2), 2, MigrationError::NotOneToken);
 }
 
 /// Design §5: the new piggy's address is the upgraded piggy's mint and the
@@ -536,7 +537,7 @@ fn the_nonce_decides_the_new_piggys_address() {
     // Another piggy's address for the same nonce is another one.
     assert_ne!(harness::asset(&pair.burn.mint, 0), addresses[0]);
 
-    pair.send(&[pair.swap(u64::MAX)]);
+    pair.send(&[pair.migrate(u64::MAX)]);
     assert!(pair.test.account(&addresses[0]).is_none());
     assert!(pair.test.account(&addresses[1]).is_none());
     assert!(pair.new_piggy(u64::MAX).is_some());
@@ -544,13 +545,13 @@ fn the_nonce_decides_the_new_piggys_address() {
 
 /// Design §9: "Any use of the program to change the collection's root, name
 /// or royalties: impossible. The collection is byte-for-byte the same after
-/// a swap, except its two counters."
+/// a migration, except its two counters."
 #[test]
-fn a_swap_changes_only_the_collections_two_counters() {
+fn a_migration_changes_only_the_collections_two_counters() {
     let mut pair = pair();
     let before = pair.test.svm.get_account(&COLLECTION).unwrap();
     let counted = core::collection(&pair.test).base;
-    pair.send(&[pair.swap(1)]);
+    pair.send(&[pair.migrate(1)]);
     let after = pair.test.svm.get_account(&COLLECTION).unwrap();
 
     // mpl-core counts the new piggy twice: among those ever created, and
@@ -572,7 +573,7 @@ fn a_swap_changes_only_the_collections_two_counters() {
 /// Any token account of the holder's that holds the piggy will do: the app
 /// names the associated one, and the program doesn't ask for it.
 #[test]
-fn a_piggy_in_another_token_account_of_the_holders_swaps() {
+fn a_piggy_in_another_token_account_of_the_holders_migrates() {
     let mut pair = pair();
     // The piggy to burn, in a token account at an address of its own.
     let elsewhere = Keypair::new().pubkey();
@@ -586,7 +587,7 @@ fn a_piggy_in_another_token_account_of_the_holders_swaps() {
     let account = token_account(&pair.test, &elsewhere).unwrap();
     assert_eq!((account.owner, account.amount), (pair.holder.pubkey(), 1));
 
-    pair.send(&[pair.swap(1)]);
+    pair.send(&[pair.migrate(1)]);
     assert!(is_burned(&pair.test, &pair.burn));
     assert!(pair.new_piggy(1).is_some());
 }

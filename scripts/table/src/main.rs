@@ -1,5 +1,5 @@
-//! The swap program's mint table: builds it from its sources, and holds it to
-//! them and to mainnet. `check` reads only the repository. `chain` and
+//! The migration program's mint table: builds it from its sources, and holds
+//! it to them and to mainnet. `check` reads only the repository. `chain` and
 //! `build` read a mainnet RPC node and the PiggyGang indexer, and send
 //! nothing.
 
@@ -21,7 +21,7 @@ use {
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const USAGE: &str = "\
-The swap program's mint table.
+The migration program's mint table.
 
   table check
       Reads no network. The CSV is a table, and the bytes the program is built
@@ -38,7 +38,7 @@ The swap program's mint table.
       the 10,000 mints, the app's map of a mint to its art, the number in each
       live piggy's on-chain name, and the indexer's number for a burned one.
 
-  --dir <dir>      Where mainnet.csv and mainnet.bin are [programs/piggy-swap/table]
+  --dir <dir>      Where mainnet.csv and mainnet.bin are [programs/migration/table]
   --rpc <url>      A mainnet RPC node [$MAINNET_RPC_URL, or the public endpoint].
                    Never printed, since it can carry an API key.
   --indexer <url>  The PiggyGang indexer [build: https://api.indexer.piggygang.net]
@@ -97,7 +97,7 @@ impl Args {
     /// names another.
     fn dir(&self) -> PathBuf {
         self.get("--dir").map_or_else(
-            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../programs/piggy-swap/table"),
+            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../programs/migration/table"),
             PathBuf::from,
         )
     }
@@ -411,7 +411,7 @@ mod tests {
     /// The table the program is built with is the one people read.
     #[test]
     fn the_bytes_are_the_csvs() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../programs/piggy-swap/table");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../programs/migration/table");
         let table = committed(&dir).unwrap();
         assert_eq!(table.rows().len(), table::ROWS);
         // The CSV is written one way, so a table that is the same is the
@@ -426,7 +426,7 @@ mod tests {
     #[test]
     fn a_sources_hash_is_of_the_bytes_it_was_parsed_from() {
         let mint = Pubkey::new_from_array([7; 32]);
-        let path = std::env::temp_dir().join(format!("piggy-swap-source-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("migration-source-{}", std::process::id()));
         let read = format!("[\"{mint}\"]");
         std::fs::write(&path, &read).unwrap();
         let source = Source::read(path.to_str().unwrap()).unwrap();

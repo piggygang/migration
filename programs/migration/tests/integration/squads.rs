@@ -1,8 +1,8 @@
 //! The collection's root as mainnet has it: the first vault of a Squads v4
-//! multisig, here with members of the tests' own. Opening and closing swaps
-//! are vault transactions of that multisig, run by the Squads program that
-//! mainnet runs, from `tests/fixtures`: what it accepts here it accepts
-//! there.
+//! multisig, here with members of the tests' own. Opening and closing
+//! migrations are vault transactions of that multisig, run by the Squads
+//! program that mainnet runs, from `tests/fixtures`: what it accepts here it
+//! accepts there.
 //!
 //! The instructions are built by hand. Squads' own crate is on an older
 //! Solana SDK, and the workspace has one.
@@ -301,17 +301,18 @@ impl Vault {
         test.try_send_paid_by(self.member(), &instructions, &[])
     }
 
-    /// Opens swaps, as the root does on mainnet: the vault adds the
+    /// Opens migrations, as the root does on mainnet: the vault adds the
     /// UpdateDelegate plugin to the collection, naming the program's delegate
     /// address as its one additional delegate. The plugin's own authority
     /// stays the root's. The member pays for the collection's growth.
-    pub fn open_swaps(&self, test: &mut Test) -> Sent {
+    pub fn open_migrations(&self, test: &mut Test) -> Sent {
         let open = core::add_update_delegate(self.address, self.member().pubkey());
         self.run(test, open)
     }
 
-    /// Closes swaps: the vault removes the plugin, and with it the delegate.
-    pub fn close_swaps(&self, test: &mut Test) -> Sent {
+    /// Closes migrations: the vault removes the plugin, and with it the
+    /// delegate.
+    pub fn close_migrations(&self, test: &mut Test) -> Sent {
         let close = core::remove_update_delegate(self.address, self.member().pubkey());
         self.run(test, close)
     }

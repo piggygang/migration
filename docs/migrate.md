@@ -1,10 +1,10 @@
-# The `swap` instruction
+# The `migrate` instruction
 
-The program's one instruction, as it is built. The [design](design.md) says why it is this way, [`idls/piggy_swap.json`](../idls/piggy_swap.json) is the interface a client reads, and [tests.md](tests.md) names the tests.
+The program's one instruction, as it is built. The [design](design.md) says why it is this way, [`idls/migration.json`](../idls/migration.json) is the interface a client reads, and [tests.md](tests.md) names the tests.
 
 ## 1. What it does
 
-`swap` burns two of the holder's Piggy SOL Gang and creates one Piggy Gang, in one transaction: all of it, or nothing.
+`migrate` burns two of the holder's Piggy SOL Gang and creates one Piggy Gang, in one transaction: all of it, or nothing.
 
 - **The piggy to burn** goes, and the new piggy has nothing of it. It needs no new art.
 - **The piggy to upgrade** is burned too. The new piggy gets its number as its name, `#N`, and its new art.
@@ -40,7 +40,7 @@ In this order. The holder is the only signer.
 | `upgrade_edition` | yes | Its master edition | Token Metadata |
 | `upgrade_collection_metadata` | yes | Optional, as for the piggy to burn | Token Metadata |
 | `collection` | yes | Piggy Gang's Core collection | The address the program is built with (C6) |
-| `delegate` | no | The collection's update delegate while swaps are open | The program's address for the seed `delegate` |
+| `delegate` | no | The collection's update delegate while migrations are open | The program's address for the seed `delegate` |
 | `asset` | yes | The new piggy's address | The program's address for `asset`, the upgraded piggy's mint and the nonce |
 | `mpl_core_program` | no | Metaplex Core | Its address (C7) |
 | `token_metadata_program` | no | Token Metadata | Its address (C7) |
@@ -70,7 +70,7 @@ Every check comes before anything is burned. Anchor runs its own first, on the a
 | C3 | Each mint is the one the table lists under its number | Handler | `WrongMint` |
 | C4 | The piggy to upgrade has new art | Handler | `NoArt` |
 
-A swap that fails several checks at once is refused with the first that Anchor or the handler reaches. A client shouldn't count on which that is.
+A migration that fails several checks at once is refused with the first that Anchor or the handler reaches. A client shouldn't count on which that is.
 
 **One piggy in both roles** is refused three ways. Its token account twice is Anchor's duplicate check. Its number twice is `SamePiggy`. Two numbers for its mint is `WrongMint`, because the table has every mint once.
 
@@ -105,7 +105,7 @@ The program signs for both, so neither needs a key and the holder signs alone.
 
 **Why a nonce.** mpl-core creates the asset with the system program, which refuses an address that holds lamports. Anyone can send lamports to an address, so an address that anyone could work out in advance could be blocked for good. With the nonce, a blocked address costs the holder one failed try: the next nonce is another address.
 
-A piggy can't be swapped twice under two nonces, because the first swap burns it.
+A piggy can't be migrated twice under two nonces, because the first migration burns it.
 
 ## 7. Errors
 
@@ -130,14 +130,14 @@ Measured by the tests, against mainnet's own Token Metadata and mpl-core.
 
 | | |
 | --- | --- |
-| A swap's transaction, with a compute limit and a priority fee | 772 bytes |
+| A migration's transaction, with a compute limit and a priority fee | 772 bytes |
 | The same with the collection's metadata, for one piggy or both | 804 bytes |
 | The most a cluster takes | 1,232 bytes |
-| A swap's compute, with each of its two addresses found at the first try | 90,334 units |
+| A migration's compute, with each of its two addresses found at the first try | 90,336 units |
 | Each further try of an address | 1,500 units |
 | What a transaction with one such instruction gets without asking | 200,000 units |
 
-**Compute.** Each burn uses 28,025 units and the create 13,830. The rest is the program's own: reading 19 accounts, finding its two addresses, and the three calls. Finding an address tries the bump 255 first, and half of all addresses need a further try at 1,500 units each. A swap that needed twenty further tries would still use under 125,000 units. The figure also moves by a few dozen units with the addresses of the two token accounts, which Anchor compares.
+**Compute.** Each burn uses 28,025 units and the create 13,830. The rest is the program's own: reading 19 accounts, finding its two addresses, and the three calls. Finding an address tries the bump 255 first, and half of all addresses need a further try at 1,500 units each. A migration that needed twenty further tries would still use under 125,000 units. The figure also moves by a few dozen units with the addresses of the two token accounts, which Anchor compares.
 
 **Lamports.** The holder gets the rent of the six accounts that the burns close, and pays for the new piggy and the fee. On mainnet's rent of 2026-12-29:
 
@@ -163,6 +163,6 @@ Both are the collection's root's, which is a Squads vault, and neither is an ins
 
 The plugin's own authority stays with the root, so the delegate can't name another. The vault holds no lamports, so the member that sends the vault's transaction pays. As one transaction of the multisig, with its proposal, the opening is 688 bytes and about 82,000 units.
 
-**Before swaps are open, and after they are closed,** a swap gets as far as the create, which mpl-core refuses with `NoApprovals`. Both burns are undone.
+**Before migrations are open, and after they are closed,** a migration gets as far as the create, which mpl-core refuses with `NoApprovals`. Both burns are undone.
 
-**A read after opening** has to find exactly one delegate, the program's address. A plugin that came out with an empty list would leave swaps closed without an error.
+**A read after opening** has to find exactly one delegate, the program's address. A plugin that came out with an empty list would leave migrations closed without an error.

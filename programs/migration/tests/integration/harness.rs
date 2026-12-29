@@ -11,7 +11,7 @@ use {
         types::{FailedTransactionMetadata, TransactionMetadata},
         LiteSVM,
     },
-    piggy_swap::constants::{ASSET_SEED, DELEGATE_SEED},
+    migration::constants::{ASSET_SEED, DELEGATE_SEED},
     solana_account::Account,
     solana_keypair::Keypair,
     solana_message::{Message, VersionedMessage},
@@ -24,7 +24,7 @@ use {
 };
 
 /// Written by `anchor build`; the tests never build the program themselves.
-const PIGGY_SWAP_SO: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/../deploy/piggy_swap.so");
+const MIGRATION_SO: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/../deploy/migration.so");
 /// The accounts that `scripts/dump-fixtures.sh` wrote, and the programs of
 /// other projects that `scripts/fetch-programs.sh` fetched.
 pub const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -142,12 +142,12 @@ pub fn try_fixture_account(name: &str) -> Option<(Pubkey, Account)> {
 }
 
 /// The address that only the program signs for: the one the collection's
-/// root names as its update delegate while swaps are open.
+/// root names as its update delegate while migrations are open.
 pub fn delegate() -> Pubkey {
-    Pubkey::find_program_address(&[DELEGATE_SEED], &piggy_swap::ID).0
+    Pubkey::find_program_address(&[DELEGATE_SEED], &migration::ID).0
 }
 
-/// The address of the new piggy that a swap of `upgrade_mint` with `nonce`
+/// The address of the new piggy that a migration of `upgrade_mint` with `nonce`
 /// creates.
 pub fn asset(upgrade_mint: &Pubkey, nonce: u64) -> Pubkey {
     asset_with_bump(upgrade_mint, nonce).0
@@ -157,20 +157,20 @@ pub fn asset(upgrade_mint: &Pubkey, nonce: u64) -> Pubkey {
 pub fn asset_with_bump(upgrade_mint: &Pubkey, nonce: u64) -> (Pubkey, u8) {
     Pubkey::find_program_address(
         &[ASSET_SEED, upgrade_mint.as_ref(), &nonce.to_le_bytes()],
-        &piggy_swap::ID,
+        &migration::ID,
     )
 }
 
-/// The accounts of a swap by `holder` that burns `burn` and upgrades
+/// The accounts of a migration by `holder` that burns `burn` and upgrades
 /// `upgrade`, neither verified into a collection, to the new piggy at
 /// `nonce`'s address.
-pub fn swap_accounts(
+pub fn migrate_accounts(
     holder: Pubkey,
     burn: &Piggy,
     upgrade: &Piggy,
     nonce: u64,
-) -> piggy_swap::accounts::Swap {
-    piggy_swap::accounts::Swap {
+) -> migration::accounts::Migrate {
+    migration::accounts::Migrate {
         holder,
         burn_mint: burn.mint,
         burn_token: burn.token,
@@ -182,7 +182,7 @@ pub fn swap_accounts(
         upgrade_metadata: upgrade.metadata,
         upgrade_edition: upgrade.edition,
         upgrade_collection_metadata: None,
-        collection: piggy_swap::cluster::COLLECTION,
+        collection: migration::cluster::COLLECTION,
         delegate: delegate(),
         asset: asset(&upgrade.mint, nonce),
         mpl_core_program: mpl_core::ID,
@@ -193,17 +193,17 @@ pub fn swap_accounts(
     }
 }
 
-/// The `swap` instruction with `accounts`.
-pub fn swap_with(
-    accounts: &piggy_swap::accounts::Swap,
+/// The `migrate` instruction with `accounts`.
+pub fn migrate_with(
+    accounts: &migration::accounts::Migrate,
     burn_number: u16,
     upgrade_number: u16,
     nonce: u64,
 ) -> Instruction {
     Instruction {
-        program_id: piggy_swap::ID,
+        program_id: migration::ID,
         accounts: accounts.to_account_metas(None),
-        data: piggy_swap::instruction::Swap {
+        data: migration::instruction::Migrate {
             burn_number,
             upgrade_number,
             nonce,
@@ -212,11 +212,11 @@ pub fn swap_with(
     }
 }
 
-/// The `swap` instruction as the app builds it for `holder`: each piggy
+/// The `migrate` instruction as the app builds it for `holder`: each piggy
 /// under its own number.
-pub fn swap(holder: Pubkey, burn: &Piggy, upgrade: &Piggy, nonce: u64) -> Instruction {
-    swap_with(
-        &swap_accounts(holder, burn, upgrade, nonce),
+pub fn migrate(holder: Pubkey, burn: &Piggy, upgrade: &Piggy, nonce: u64) -> Instruction {
+    migrate_with(
+        &migrate_accounts(holder, burn, upgrade, nonce),
         burn.number,
         upgrade.number,
         nonce,
@@ -245,12 +245,13 @@ pub struct Test {
 }
 
 impl Test {
-    /// Mainnet as it is before swaps open: the collection names no delegate.
+    /// Mainnet as it is before migrations open: the collection names no
+    /// delegate.
     pub fn new() -> Self {
         let mut svm = LiteSVM::new();
-        svm.add_program_from_file(piggy_swap::ID, PIGGY_SWAP_SO)
+        svm.add_program_from_file(migration::ID, MIGRATION_SO)
             .unwrap_or_else(|err| {
-                panic!("loading {PIGGY_SWAP_SO} ({err}); run `anchor build --ignore-keys` first")
+                panic!("loading {MIGRATION_SO} ({err}); run `anchor build --ignore-keys` first")
             });
         load_program(&mut svm, mpl_token_metadata::ID, "mpl_token_metadata.so");
         load_program(&mut svm, mpl_core::ID, "mpl_core.so");
@@ -260,7 +261,7 @@ impl Test {
         assert_eq!(svm.minimum_balance_for_rent_exemption(0), 329_600);
 
         let (collection, account) = fixture_account("piggy_gang_collection");
-        assert_eq!(collection, piggy_swap::cluster::COLLECTION);
+        assert_eq!(collection, migration::cluster::COLLECTION);
         assert_eq!(account.owner, mpl_core::ID);
         svm.set_account(collection, account).unwrap();
 
@@ -269,12 +270,12 @@ impl Test {
         Self { svm, payer }
     }
 
-    /// Mainnet once swaps are open: the collection's root, the Squads vault,
-    /// has named the program's delegate, with the transaction that opens
-    /// swaps on mainnet (`Vault::open_swaps`).
+    /// Mainnet once migrations are open: the collection's root, the Squads
+    /// vault, has named the program's delegate, with the transaction that
+    /// opens migrations on mainnet (`Vault::open_migrations`).
     pub fn open() -> Self {
         let mut test = Self::new();
-        Vault::new(&mut test).open_swaps(&mut test);
+        Vault::new(&mut test).open_migrations(&mut test);
         test
     }
 
@@ -473,7 +474,7 @@ pub fn failed_program(failed: &FailedTransactionMetadata) -> Pubkey {
 }
 
 /// The number of `error`, as a failed transaction has it.
-pub fn code(error: piggy_swap::error::SwapError) -> u32 {
+pub fn code(error: migration::error::MigrationError) -> u32 {
     u32::from(error)
 }
 

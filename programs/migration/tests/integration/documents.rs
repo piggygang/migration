@@ -5,11 +5,11 @@
 use {
     crate::{
         harness::{grouped, sha256, MAX_TRANSACTION_BYTES, ROOT},
-        opening::{DELEGATE_BYTES, DELEGATE_RENT, OPENING_BYTES},
-        swap::{
-            CORE_CREATE_FEE, NEW_PIGGY_BYTES, SWAP_BYTES, SWAP_UNITS, SWAP_UNITS_BOUND,
-            UNITS_PER_TRY, VERIFIED_SWAP_BYTES,
+        migrate::{
+            CORE_CREATE_FEE, MIGRATION_BYTES, MIGRATION_UNITS, MIGRATION_UNITS_BOUND,
+            NEW_PIGGY_BYTES, UNITS_PER_TRY, VERIFIED_MIGRATION_BYTES,
         },
+        opening::{DELEGATE_BYTES, DELEGATE_RENT, OPENING_BYTES},
     },
     std::path::{Path, PathBuf},
 };
@@ -130,26 +130,29 @@ fn every_row_of_the_design_has_its_tests() {
 /// their own constants to the program.
 #[test]
 fn the_documents_have_the_measured_figures() {
-    let swap = read("docs/swap.md");
+    let migrate = read("docs/migrate.md");
     for figure in [
-        format!("| {SWAP_BYTES} bytes |"),
-        format!("| {VERIFIED_SWAP_BYTES} bytes |"),
+        format!("| {MIGRATION_BYTES} bytes |"),
+        format!("| {VERIFIED_MIGRATION_BYTES} bytes |"),
         format!("| {} bytes |", grouped(MAX_TRANSACTION_BYTES as u64)),
-        format!("| {} units |", grouped(SWAP_UNITS)),
+        format!("| {} units |", grouped(MIGRATION_UNITS)),
         format!("| {} units |", grouped(UNITS_PER_TRY)),
-        format!("under {} units", grouped(SWAP_UNITS_BOUND)),
+        format!("under {} units", grouped(MIGRATION_UNITS_BOUND)),
         format!("{NEW_PIGGY_BYTES} bytes"),
         format!("fee of {} for a Core asset", grouped(CORE_CREATE_FEE)),
         format!("grows by {DELEGATE_BYTES} bytes"),
         format!("{} lamports", grouped(DELEGATE_RENT)),
         format!("the opening is {OPENING_BYTES} bytes"),
     ] {
-        assert!(swap.contains(&figure), "docs/swap.md has no `{figure}`");
+        assert!(
+            migrate.contains(&figure),
+            "docs/migrate.md has no `{figure}`"
+        );
     }
     // The design's own two sizes are the measured ones.
     let design = read("docs/design.md");
     assert!(design.contains(&format!(
-        "**Size:** {SWAP_BYTES} bytes, or {VERIFIED_SWAP_BYTES} once"
+        "**Size:** {MIGRATION_BYTES} bytes, or {VERIFIED_MIGRATION_BYTES} once"
     )));
 
     // The table's page has the hash of the table that the program is built
@@ -157,31 +160,34 @@ fn the_documents_have_the_measured_figures() {
     let table = std::fs::read(format!("{}/table/mainnet.bin", env!("CARGO_MANIFEST_DIR"))).unwrap();
     let page = read("docs/table.md");
     assert!(page.contains(&format!("`{}`", sha256(&table))));
-    let pinned = read("programs/piggy-swap/src/table.rs");
+    let pinned = read("programs/migration/src/table.rs");
     assert!(pinned.contains(&format!("\"{}\"", sha256(&table))));
 
     // The errors' numbers, which a client matches on.
     for (number, error) in [
         (
-            piggy_swap::error::SwapError::NumberOutOfRange,
+            migration::error::MigrationError::NumberOutOfRange,
             "NumberOutOfRange",
         ),
-        (piggy_swap::error::SwapError::SamePiggy, "SamePiggy"),
-        (piggy_swap::error::SwapError::WrongMint, "WrongMint"),
-        (piggy_swap::error::SwapError::NoArt, "NoArt"),
-        (piggy_swap::error::SwapError::NotTheHolders, "NotTheHolders"),
+        (migration::error::MigrationError::SamePiggy, "SamePiggy"),
+        (migration::error::MigrationError::WrongMint, "WrongMint"),
+        (migration::error::MigrationError::NoArt, "NoArt"),
         (
-            piggy_swap::error::SwapError::TokenOfAnotherMint,
+            migration::error::MigrationError::NotTheHolders,
+            "NotTheHolders",
+        ),
+        (
+            migration::error::MigrationError::TokenOfAnotherMint,
             "TokenOfAnotherMint",
         ),
-        (piggy_swap::error::SwapError::NotOneToken, "NotOneToken"),
+        (migration::error::MigrationError::NotOneToken, "NotOneToken"),
         (
-            piggy_swap::error::SwapError::WrongCollection,
+            migration::error::MigrationError::WrongCollection,
             "WrongCollection",
         ),
     ] {
         let row = format!("| {} | `{error}` |", u32::from(number));
-        assert!(swap.contains(&row), "docs/swap.md has no `{row}`");
+        assert!(migrate.contains(&row), "docs/migrate.md has no `{row}`");
     }
 }
 

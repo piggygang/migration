@@ -1,23 +1,23 @@
-# PiggyGang swap program
+# PiggyGang Migration program
 
-Swaps two Piggy SOL Gang for one Piggy Gang, on Solana. A holder's one signature burns both old piggies and creates the new one, or does nothing.
+Migrates two Piggy SOL Gang to one Piggy Gang, on Solana. A holder's one signature burns both old piggies and creates the new one, or does nothing.
 
-This repository is the Anchor program behind those swaps. It has one instruction, `swap`, keeps no account, and has no settings and no admin. It knows every Piggy SOL Gang and what each becomes, because the list is built into it. The [design](docs/design.md) says why: the program takes the place of a server key that could have changed Piggy Gang's whole collection.
+This repository is the Anchor program behind Piggy Migration. It has one instruction, `migrate`, keeps no account, and has no settings and no admin. It knows every Piggy SOL Gang and what each becomes, because the list is built into it. The [design](docs/design.md) says why: the program takes the place of a server key that could have changed Piggy Gang's whole collection.
 
 |  |  |
 | --- | --- |
 | Program ID | Not chosen yet: [a placeholder that no key signs for](#program-id) |
 | Framework | Anchor 1.2.2 on the Solana 3 crates, tested in-process on LiteSVM |
 | NFTs | Burns Metaplex Token Metadata NFTs, creates a Metaplex Core asset |
-| Interface | [`idls/piggy_swap.json`](idls/piggy_swap.json), and [docs/swap.md](docs/swap.md) |
+| Interface | [`idls/migration.json`](idls/migration.json), and [docs/migrate.md](docs/migrate.md) |
 | Status | Built and tested. **Unaudited, and deployed nowhere.** It has no power over the collection until the collection's root names its delegate, which comes last ([design](docs/design.md), section 8). |
 
 ## Contents
 
 - [Quick start](#quick-start)
-- [How a swap works](#how-a-swap-works)
+- [How a migration works](#how-a-migration-works)
 - [The mint table](#the-mint-table)
-- [Opening and closing swaps](#opening-and-closing-swaps)
+- [Opening and closing migrations](#opening-and-closing-migrations)
 - [Toolchain](#toolchain), [Build](#build) and [Test](#test)
 - [CI](#ci)
 - [Verified build](#verified-build)
@@ -35,14 +35,14 @@ You need the [toolchain](#toolchain): Anchor 1.2.2, Agave 4.1.2 and Rust 1.95.0.
 ```sh
 git clone https://github.com/piggygang/piggy-swap
 cd piggy-swap
-anchor build --ignore-keys   # target/deploy/piggy_swap.so and target/idl/piggy_swap.json
+anchor build --ignore-keys   # target/deploy/migration.so and target/idl/migration.json
 scripts/fetch-programs.sh    # once: the other projects' programs that the tests run
 cargo test                   # the LiteSVM suite: no validator, no network
 ```
 
 Always pass `--ignore-keys`, and never run `anchor keys sync` or `anchor deploy`. [Build](#build) explains why. The tests run Token Metadata, mpl-core and Squads v4, which aren't the repository's to commit: [Fixtures](#fixtures) says how they are fetched and pinned.
 
-## How a swap works
+## How a migration works
 
 The caller passes the number of the piggy to burn, the number of the piggy to upgrade, and a random nonce. Both piggies are burned. The new piggy is named after the upgraded one, `#N`, and gets that piggy's new art.
 
@@ -58,24 +58,24 @@ The caller passes the number of the piggy to burn, the number of the piggy to up
 
 Then it calls Token Metadata's `BurnV1` twice, with the holder's signature, and mpl-core's `CreateV2` once, signed for the collection by an address that only the program signs for. It calls nothing else, and takes no collection, name or metadata address from the caller. If any step fails, all of it rolls back.
 
-[docs/swap.md](docs/swap.md) has the accounts, where each check runs, the errors, and what the program leaves to the programs it calls.
+[docs/migrate.md](docs/migrate.md) has the accounts, where each check runs, the errors, and what the program leaves to the programs it calls.
 
 ### Numbers
 
 | | |
 | --- | --- |
-| A swap's transaction, with a priority fee | 772 bytes, or 804 with a certified collection's metadata |
-| A swap's compute | 90,334 units, and 1,500 more for each further try of an address |
+| A migration's transaction, with a priority fee | 772 bytes, or 804 with a certified collection's metadata |
+| A migration's compute | 90,336 units, and 1,500 more for each further try of an address |
 | The program | About 580,000 bytes, 420,000 of them the table |
 | What a pair leaves its holder, at mainnet's rent of 2026-12-29 | About 0.0051 SOL, or 0.0077 with token accounts opened before the rent fell |
 
-The tests measure the first two, and [docs/swap.md](docs/swap.md), section 8, has the lamports.
+The tests measure the first two, and [docs/migrate.md](docs/migrate.md), section 8, has the lamports.
 
 ## The mint table
 
 10,000 rows, one for each Piggy SOL Gang number: the mint that has the number, and the id of the art it becomes. 9,921 have art. The other 79 can be burned, and never upgraded.
 
-The table is [`programs/piggy-swap/table/mainnet.csv`](programs/piggy-swap/table/mainnet.csv) for people, and `mainnet.bin` beside it for the build. The program's tests pin the hash of the bytes, and the tool in [`scripts/table`](scripts/table) holds them to the CSV and to mainnet:
+The table is [`programs/migration/table/mainnet.csv`](programs/migration/table/mainnet.csv) for people, and `mainnet.bin` beside it for the build. The program's tests pin the hash of the bytes, and the tool in [`scripts/table`](scripts/table) holds them to the CSV and to mainnet:
 
 ```sh
 cd scripts/table
@@ -85,20 +85,20 @@ cargo run -- chain   # reads mainnet: every live piggy's on-chain name is its ro
 
 [docs/table.md](docs/table.md) has the sources, the hashes, what mainnet had when the table was built, and how a table changes.
 
-## Opening and closing swaps
+## Opening and closing migrations
 
-Neither is an instruction of this program. The collection's root, a Squads vault, opens swaps by adding mpl-core's UpdateDelegate plugin to the collection, with the program's delegate address as its one delegate, and closes them by removing the plugin. While the delegate isn't there, every swap fails at the create and burns nothing.
+Neither is an instruction of this program. The collection's root, a Squads vault, opens migrations by adding mpl-core's UpdateDelegate plugin to the collection, with the program's delegate address as its one delegate, and closes them by removing the plugin. While the delegate isn't there, every migration fails at the create and burns nothing.
 
-The tests run both as the vault's transactions, through Squads, on mainnet's collection and multisig ([docs/swap.md](docs/swap.md), section 9).
+The tests run both as the vault's transactions, through Squads, on mainnet's collection and multisig ([docs/migrate.md](docs/migrate.md), section 9).
 
-**The app's own switch only hides swaps.** While the delegate is on, a holder can call the program without the app, for a valid swap of their own piggies. The vault's removal of the delegate is what stops swaps.
+**The app's own switch only hides migrations.** While the delegate is on, a holder can call the program without the app, for a valid migration of their own piggies. The vault's removal of the delegate is what stops migrations.
 
 ## Toolchain
 
 | Tool | Version | Pinned in |
 | --- | --- | --- |
 | Rust | 1.95.0 | `rust-toolchain.toml` |
-| Anchor CLI | 1.2.2 | `Anchor.toml`, and the crates in `programs/piggy-swap/Cargo.toml` |
+| Anchor CLI | 1.2.2 | `Anchor.toml`, and the crates in `programs/migration/Cargo.toml` |
 | Agave (Solana CLI) | 4.1.2 | `Anchor.toml`, `Cargo.toml` |
 | platform-tools | v1.57 | `Cargo.toml` |
 | cargo-audit, cargo-deny | 0.23.0, 0.22.3 | `.github/workflows/ci.yml` |
@@ -112,9 +112,9 @@ The tests run both as the vault's transactions, through Squads, on mainnet's col
 anchor build --ignore-keys
 ```
 
-It writes `target/deploy/piggy_swap.so` and `target/idl/piggy_swap.json`. The build also generates `target/deploy/piggy_swap-keypair.json`, a throwaway key that never matches the program's address: `--ignore-keys` skips the check that compares them. Never run `anchor keys sync`, which would write that throwaway into the program, or `anchor deploy`, which would deploy to it.
+It writes `target/deploy/migration.so` and `target/idl/migration.json`. The build also generates `target/deploy/migration-keypair.json`, a throwaway key that never matches the program's address: `--ignore-keys` skips the check that compares them. Never run `anchor keys sync`, which would write that throwaway into the program, or `anchor deploy`, which would deploy to it.
 
-After a change of the interface, copy the IDL: `cp target/idl/piggy_swap.json idls/piggy_swap.json`. The tests fail until the committed IDL is the built one.
+After a change of the interface, copy the IDL: `cp target/idl/migration.json idls/migration.json`. The tests fail until the committed IDL is the built one.
 
 ## Test
 
@@ -126,13 +126,13 @@ cargo test                  # after a build
 The suite runs in LiteSVM, in-process, against the last build: the tests never build the program themselves. [docs/tests.md](docs/tests.md) takes every row of the design's section 9 and names the tests that prove it.
 
 ```sh
-cargo test -p piggy-swap --test integration swap::a_swaps_compute -- --nocapture   # prints a swap's compute
-cargo test -p piggy-swap --lib                                                     # the table's unit tests
+cargo test -p migration --test integration migrate::a_migrations_compute -- --nocapture   # prints a migration's compute
+cargo test -p migration --lib                                                            # the table's unit tests
 ```
 
 ### Fixtures
 
-The tests run against mainnet's own programs and accounts, in `programs/piggy-swap/tests/fixtures`:
+The tests run against mainnet's own programs and accounts, in `programs/migration/tests/fixtures`:
 
 - **Programs:** Token Metadata, mpl-core and Squads v4. They are other projects', under the Metaplex NFT Open Source License and AGPL-3.0, so the repository doesn't commit them. `programs.json` pins each one's address and the SHA-256 of its build, `scripts/fetch-programs.sh` dumps each from mainnet and keeps it only if it is that build, and the tests refuse one that isn't.
 - **Accounts:** Piggy Gang's collection, the multisig whose vault is the collection's root, and six piggies with their mints, metadata and master editions. Each piggy's token is in a wallet of the test's, and the multisig's two members are keys of the test's: nobody here can sign for the wallets on mainnet. Everything else is byte for byte what mainnet had.
@@ -161,8 +161,8 @@ CI runs on GitHub's runners. The organization's own runners take only the reposi
 ## Verified build
 
 ```sh
-solana-verify build --library-name piggy_swap --arch v3
-solana-verify get-executable-hash target/deploy/piggy_swap.so
+solana-verify build --library-name migration --arch v3
+solana-verify get-executable-hash target/deploy/migration.so
 ```
 
 The build runs in the Docker image that `solana-verify` picks from `[workspace.metadata.cli]` in `Cargo.toml`, so anyone gets the same bytes from the same commit. They aren't the bytes of `anchor build`, which builds outside Docker. CI's `verifiable` job builds it on every pull request, prints the hash and uploads the program, and `check` runs the suite on it too. A deploy takes that build, and the program on a cluster is held to its hash:
@@ -173,7 +173,7 @@ solana-verify get-program-hash <program id> -u <cluster>
 
 ## Program ID
 
-The program's address is in one file, [`programs/piggy-swap/src/cluster.rs`](programs/piggy-swap/src/cluster.rs), with everything else that differs from one cluster to the next: the collection, the mint table and where the new piggies' metadata is.
+The program's address is in one file, [`programs/migration/src/cluster.rs`](programs/migration/src/cluster.rs), with everything else that differs from one cluster to the next: the collection, the mint table and where the new piggies' metadata is.
 
 **The address there is a placeholder.** It is off the curve, so no key signs for it and nothing can be deployed to it by mistake. The tests load the build at that address, so they need no key.
 
@@ -198,7 +198,7 @@ git config core.hooksPath .githooks   # once per clone; needs gitleaks
 | The program's own key | The first deploy to a cluster only. After that the address is permanent, and only the upgrade authority can change the program |
 | The upgrade authority | Every deploy. On mainnet it is the collection's root, the Squads vault, from the first day |
 
-The program holds no key and asks for none: a swap is signed by its holder alone.
+The program holds no key and asks for none: a migration is signed by its holder alone.
 
 ## Dependencies
 
@@ -210,25 +210,25 @@ The program holds no key and asks for none: a swap is signed by its holder alone
 ## Layout
 
 ```text
-programs/piggy-swap/
-  src/lib.rs                 the program: it only dispatches
-  src/instructions/swap.rs   the accounts and the handler
-  src/table.rs               reading the mint table, and its unit tests
-  src/cluster.rs             what differs per cluster: address, collection, table, metadata base
-  src/error.rs, constants.rs the errors, and the two seeds
-  table/                     the mint table: mainnet.csv and mainnet.bin
-  tests/integration/         the LiteSVM suite, one binary
-  tests/fixtures/            mainnet's accounts, and the pins of its programs
-idls/piggy_swap.json         the IDL of record
-scripts/table/               the tool that builds and checks the table
-scripts/*.sh                 fetch and dump the fixtures, the license check, the secret scan's test
-docs/                        the design, the instruction, the table, the tests
+programs/migration/
+  src/lib.rs                    the program: it only dispatches
+  src/instructions/migrate.rs   the accounts and the handler
+  src/table.rs                  reading the mint table, and its unit tests
+  src/cluster.rs                what differs per cluster: address, collection, table, metadata base
+  src/error.rs, constants.rs    the errors, and the two seeds
+  table/                        the mint table: mainnet.csv and mainnet.bin
+  tests/integration/            the LiteSVM suite, one binary
+  tests/fixtures/               mainnet's accounts, and the pins of its programs
+idls/migration.json             the IDL of record
+scripts/table/                  the tool that builds and checks the table
+scripts/*.sh                    fetch and dump the fixtures, the license check, the secret scan's test
+docs/                           the design, the instruction, the table, the tests
 ```
 
 ## Further reading
 
 - [docs/design.md](docs/design.md): the approved design, with who can take the collection and the order of going live
-- [docs/swap.md](docs/swap.md): the instruction as built
+- [docs/migrate.md](docs/migrate.md): the instruction as built
 - [docs/table.md](docs/table.md): the mint table
 - [docs/tests.md](docs/tests.md): what the tests prove
 - [SECURITY.md](SECURITY.md): how to report a vulnerability

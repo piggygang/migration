@@ -9,6 +9,6 @@ use anchor_lang::prelude::*;
 pub const DELEGATE_SEED: &[u8] = b"delegate";
 
 /// The first seed of a new piggy's address. The mint of the piggy that is
-/// upgraded and the swap's nonce follow it.
+/// upgraded and the migration's nonce follow it.
 #[constant]
 pub const ASSET_SEED: &[u8] = b"asset";
