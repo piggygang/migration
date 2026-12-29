@@ -1,0 +1,40 @@
+[package]
+name = "piggy-swap-table"
+version = "0.1.0"
+description = "Builds the swap program's mint table from its sources, and checks it against the chain"
+repository = "https://github.com/piggygang/piggy-swap"
+license = "MIT"
+edition = "2021"
+rust-version = "1.95"
+publish = false
+
+# Its own workspace, outside the program workspace: `cargo build-sbf` builds
+# every workspace member for SBF, and a tool that reads files and runs curl
+# doesn't compile there.
+[workspace]
+resolver = "3"
+
+[[bin]]
+name = "table"
+path = "src/main.rs"
+
+[dependencies]
+# An account's data, as an RPC node returns it.
+base64 = "0.23"
+# The Solana 3 build anchor-spl pins for the program; 5.1.1 is still Solana 2.
+# The tool reads a mint's metadata the way Token Metadata does.
+mpl-token-metadata = "=5.1.2-alpha.2"
+serde_json = "1"
+solana-pubkey = "3"
+# The table's hash, and the hash of the art it gives each mint.
+solana-sha256-hasher = { version = "3", features = ["sha2"] }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# The tool's errors are sentences for whoever runs it.
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+doc_markdown = "allow"
