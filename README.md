@@ -33,8 +33,8 @@ This repository is the Anchor program behind Piggy Migration. It has one instruc
 You need the [toolchain](#toolchain): Anchor 1.2.2, Agave 4.1.2 and Rust 1.95.0.
 
 ```sh
-git clone https://github.com/piggygang/piggy-swap
-cd piggy-swap
+git clone https://github.com/piggygang/migration
+cd migration
 anchor build --ignore-keys   # target/deploy/migration.so and target/idl/migration.json
 scripts/fetch-programs.sh    # once: the other projects' programs that the tests run
 cargo test                   # the LiteSVM suite: no validator, no network

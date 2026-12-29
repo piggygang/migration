@@ -256,7 +256,7 @@ fn no_document_names_a_ticket_or_a_private_repository() {
                 .take_while(|each| each.is_ascii_alphanumeric() || matches!(each, '-' | '_' | '.'))
                 .collect();
             assert!(
-                matches!(repository.trim_end_matches('.'), "piggy-swap" | ".github"),
+                matches!(repository.trim_end_matches('.'), "migration" | ".github"),
                 "{name} links to the organization's {repository}"
             );
         }
