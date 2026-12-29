@@ -1,0 +1,22 @@
+# cargo audit (RustSec), as CI's `audit` job runs it from here on the two
+# lockfiles: the program's and scripts/table's. The README's "Dependencies"
+# has the policy.
+
+[advisories]
+# Read, and it reaches nothing here. No fix that the Solana crates can take
+# is out. Drop the entry once the crate is gone from both lockfiles.
+ignore = [
+    # curve25519-dalek 4.1.3: a wrong scalar multiplication in the AVX-512
+    # backend, which this version builds only with a nightly compiler. Every
+    # build here is on stable, and the program's SBF build has no dalek at
+    # all: the curve is a syscall there.
+    "RUSTSEC-2026-0620",
+]
+
+[output]
+# A vulnerability fails the job, and so does unsound code. An unmaintained or
+# a yanked crate is a warning: neither has an advisory to ignore it by, and
+# both come and go with the Solana crates.
+deny = ["unsound"]
+# cargo-audit 0.23 needs the key in this table.
+quiet = false

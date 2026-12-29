@@ -1,0 +1,19 @@
+# gitleaks' default rules, and the two forms a Solana secret key takes. The
+# defaults have neither, and they are what this repository would leak.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "solana-keypair-bytes"
+description = "A Solana keypair as solana-keygen writes it: a JSON array of 64 bytes"
+regex = '''\[\s*(?:\d{1,3}\s*,\s*){63}\d{1,3}\s*\]'''
+
+# A transaction signature is also 64 bytes in base58 and is public, so this one
+# needs a word before it on the line that says it is a key. The gap leaves room
+# for a type (`KEYPAIR: &'static str = "…"`) or a call
+# (`Keypair::from_base58_string("…")`).
+[[rules]]
+id = "solana-keypair-base58"
+description = "A Solana secret key in base58, as wallets export it"
+regex = '''(?i)(?:keypair|secret|private)[^\n]{0,60}?["'`\s:=(]([1-9A-HJ-NP-Za-km-z]{86,88})\b'''
+secretGroup = 1

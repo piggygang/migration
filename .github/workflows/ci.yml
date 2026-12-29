@@ -1,0 +1,275 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A new push to a pull request cancels the run before it. A push to `main`
+# has a group of its own.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Each pin is also declared in a file the first step checks against.
+  ANCHOR_VERSION: 1.2.2
+  SOLANA_VERSION: 4.1.2
+  SOLANA_VERIFY_VERSION: 0.5.2
+  # The `audit` job's. Its advisory database is the day's.
+  CARGO_AUDIT_VERSION: 0.23.0
+  # The `licenses` job's.
+  CARGO_DENY_VERSION: 0.22.3
+  # Anchor never waits for interactive input.
+  NO_DNA: "1"
+
+# Every job runs on GitHub's runner (README, "Runners"). No job gets a
+# secret, and none ever should: nothing here deploys or signs. Keep the names
+# `check` and `verifiable`: branch protection is meant to require them.
+jobs:
+  check:
+    # Its last step runs the suite against the verifiable build.
+    needs: verifiable
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Toolchain pins agree
+        run: |
+          grep -qxF "anchor_version = \"$ANCHOR_VERSION\"" Anchor.toml
+          grep -qxF "solana_version = \"$SOLANA_VERSION\"" Anchor.toml
+          grep -qxF "solana = \"$SOLANA_VERSION\"" Cargo.toml
+          grep -qxF "anchor-lang = \"=$ANCHOR_VERSION\"" programs/piggy-swap/Cargo.toml
+          grep -qF "anchor-spl = { version = \"=$ANCHOR_VERSION\"" programs/piggy-swap/Cargo.toml
+
+      # Anchor and the Metaplex crates are on the Solana 3 crates. A dependency
+      # that asked for another major of `solana-program` would bring a second
+      # Solana SDK next to them.
+      - name: One Solana SDK in Cargo.lock
+        run: test "$(grep -cxF 'name = "solana-program"' Cargo.lock)" = 1
+
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install the Agave and Anchor CLIs
+        run: |
+          mkdir -p "$HOME/.local/bin" "$HOME/.local/share/agave"
+          curl -sSfL "https://github.com/anza-xyz/agave/releases/download/v$SOLANA_VERSION/solana-release-x86_64-unknown-linux-gnu.tar.bz2" \
+            | tar xj -C "$HOME/.local/share/agave"
+          curl -sSfL -o "$HOME/.local/bin/anchor" \
+            "https://github.com/otter-sec/anchor/releases/download/v$ANCHOR_VERSION/anchor-$ANCHOR_VERSION-x86_64-unknown-linux-gnu"
+          chmod +x "$HOME/.local/bin/anchor"
+          echo "$HOME/.local/share/agave/solana-release/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # platform-tools, downloaded by the first `cargo build-sbf`. Cargo.toml
+      # pins their version.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/solana
+          key: platform-tools-${{ runner.os }}-${{ hashFiles('Cargo.toml') }}
+
+      # The programs of other projects that the tests load, which the
+      # repository doesn't commit: they aren't ours to hand on. The script
+      # dumps each from mainnet, and keeps it only if it is the build that
+      # programs.json pins. The cache keeps them from run to run, so a run
+      # reads mainnet only when the pins change or the cache is gone. One
+      # that mainnet has upgraded since fails the run: the README's
+      # "Fixtures" has what to do then.
+      - uses: actions/cache@v6
+        with:
+          path: programs/piggy-swap/tests/fixtures/*.so
+          key: programs-${{ hashFiles('programs/piggy-swap/tests/fixtures/programs.json') }}
+      - name: Fetch the programs the tests load
+        run: scripts/fetch-programs.sh
+
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # A fresh checkout has no program keypair, so the build generates a
+      # throwaway target/deploy/piggy_swap-keypair.json that never matches
+      # declare_id!. Skip the check that compares them.
+      - run: anchor build --ignore-keys
+
+      # The IDL this commit builds. Uploaded before the tests, which fail when
+      # idls/piggy_swap.json isn't it: the run then hands over the one to
+      # commit.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: idl
+          path: target/idl/piggy_swap.json
+          if-no-files-found: error
+
+      # LiteSVM, in-process: the program from the build above, next to the
+      # programs fetched above and the mainnet accounts among the fixtures.
+      - run: cargo test --workspace
+
+      # The same suite against the build that a cluster gets: a deploy takes
+      # the Docker build, whose bytes aren't those of Anchor's build above.
+      - uses: actions/download-artifact@v8
+        with:
+          name: piggy-swap-verifiable
+          path: verifiable
+      - name: The suite, against the verifiable build
+        run: |
+          cp verifiable/target/deploy/piggy_swap.so target/deploy/piggy_swap.so
+          cargo test -p piggy-swap --test integration
+
+  # The tool that builds the mint table and holds it to its sources
+  # (docs/table.md): its own workspace. Its tests hold the bytes that the
+  # program is built with to the CSV, and need no network.
+  table:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: scripts/table
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: scripts/table
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo run --locked -- check
+
+  # RustSec's advisories against the two lockfiles: the program's and the
+  # table tool's (README, "Dependencies"). A vulnerability or unsound code
+  # fails the job, and .cargo/audit.toml has what is ignored, and why. The
+  # database is the day's, so a new advisory can fail a pull request that
+  # changed nothing: update the crate, or ignore the advisory with its reason.
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install
+      # Keeps the installed cargo-audit between runs.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked
+      # From the root, where .cargo/audit.toml is, for each lockfile.
+      - name: Audit the two lockfiles
+        run: |
+          for lock in Cargo.lock scripts/table/Cargo.lock; do
+            cargo audit --file "$lock"
+          done
+
+  # Every dependency's license, the tests' included, against deny.toml's list
+  # of permissive licenses and its exceptions: cargo-deny on the two
+  # workspaces. A dependency under another license, or under none, fails the
+  # job: replace it, or allow its license in deny.toml with the reason.
+  licenses:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install
+      # Keeps the installed cargo-deny between runs.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
+      - run: scripts/licenses.sh
+
+  # The Docker build that a deploy takes, so its hash for a commit is the hash
+  # of that commit on a cluster. Anyone gets the same hash from the same
+  # commit: `solana-verify build --library-name piggy_swap --arch v3`.
+  verifiable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install solana-verify
+        run: |
+          base="https://github.com/solana-foundation/solana-verifiable-build/releases/download/v$SOLANA_VERIFY_VERSION"
+          curl -sSfL -o solana-verify "$base/solana-verify-$SOLANA_VERIFY_VERSION-linux"
+          echo "$(curl -sSfL "$base/solana-verify-$SOLANA_VERIFY_VERSION-linux.sha256" | cut -d' ' -f1)  solana-verify" \
+            | sha256sum -c -
+          install -D -m 0755 solana-verify "$HOME/.local/bin/solana-verify"
+          rm solana-verify
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - run: solana-verify build --library-name piggy_swap --arch v3
+      - name: Executable hash
+        run: solana-verify get-executable-hash target/deploy/piggy_swap.so | tee piggy_swap.so.hash
+
+      # The build has the table that the repository has: the same check as
+      # the tests', on the build that a cluster gets.
+      - name: The build has the table
+        run: |
+          python3 - <<'EOF'
+          build = open("target/deploy/piggy_swap.so", "rb").read()
+          table = open("programs/piggy-swap/table/mainnet.bin", "rb").read()
+          assert len(table) == 420_000, len(table)
+          assert build.count(table) == 1, "the build doesn't have the table once"
+          print(f"{len(build)} bytes, the table among them")
+          EOF
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: piggy-swap-verifiable
+          path: |
+            target/deploy/piggy_swap.so
+            piggy_swap.so.hash
+          if-no-files-found: error
+
+  # gitleaks' own action needs a license for an organization and isn't on this
+  # one's list of allowed actions, so this runs the released binary, held to
+  # its checksum.
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      # Every branch, and what a merge itself adds: git prints no patch for a
+      # merge unless it is asked to.
+      SCAN_LOG_OPTS: --all --full-history --diff-merges=first-parent
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # A rule that stopped matching would pass every scan after it. The
+      # numbers are random and make no valid key.
+      - name: The scan catches a Solana keypair in both forms
+        run: scripts/test-secret-scan.sh
+      - name: Scan every commit
+        run: gitleaks git --no-banner --redact --verbose --log-opts="$SCAN_LOG_OPTS" .
