@@ -98,6 +98,7 @@ jobs:
 
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy --workspace --all-targets --features devnet -- -D warnings
 
       # A fresh checkout has no program keypair, so the build generates a
       # throwaway target/deploy/migration-keypair.json that never matches
@@ -128,9 +129,28 @@ jobs:
           cp verifiable/target/deploy/migration.so target/deploy/migration.so
           cargo test -p migration --test integration
 
-  # The tool that builds the mint table and holds it to its sources
-  # (docs/table.md): its own workspace. Its tests hold the bytes that the
-  # program is built with to the CSV, and need no network.
+      # The devnet build, the same way (docs/devnet.md): after everything
+      # about mainnet's, since target/deploy has one build at a time.
+      - run: anchor build --ignore-keys -- --features devnet
+      - uses: actions/upload-artifact@v7
+        with:
+          name: idl-devnet
+          path: target/idl/migration.json
+          if-no-files-found: error
+      - run: cargo test -p migration --features devnet
+      - uses: actions/download-artifact@v8
+        with:
+          name: migration-verifiable-devnet
+          path: verifiable-devnet
+      - name: The devnet tests, against the verifiable devnet build
+        run: |
+          cp verifiable-devnet/target/deploy/migration.so target/deploy/migration.so
+          cargo test -p migration --features devnet --test devnet
+
+  # The tools that build the mint table and hold it to its sources
+  # (docs/table.md), and that set devnet up (docs/devnet.md): their own
+  # workspace. Its tests hold the bytes that the program is built with to the
+  # CSV, for both clusters, and need no network.
   table:
     runs-on: ${{ (github.repository_owner != 'piggygang' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || format('runs-on={0}/runner=2cpu-linux-x64/volume=60gb', github.run_id) }}
     timeout-minutes: 15
@@ -204,8 +224,21 @@ jobs:
 
   # The Docker build that a deploy takes, so its hash for a commit is the hash
   # of that commit on a cluster. Anyone gets the same hash from the same
-  # commit: `solana-verify build --library-name migration --arch v3`.
+  # commit: `solana-verify build --library-name migration --arch v3`, and
+  # `-- --features devnet` after it for devnet's. Mainnet's job keeps the name
+  # `verifiable`.
   verifiable:
+    name: verifiable${{ matrix.suffix }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cluster: mainnet
+            suffix: ""
+            cargo-arguments: ""
+          - cluster: devnet
+            suffix: -devnet
+            cargo-arguments: -- --features devnet
     runs-on: ${{ (github.repository_owner != 'piggygang' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || format('runs-on={0}/runner=2cpu-linux-x64/volume=60gb', github.run_id) }}
     timeout-minutes: 45
     steps:
@@ -223,17 +256,20 @@ jobs:
           rm solana-verify
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - run: solana-verify build --library-name migration --arch v3
+      - run: solana-verify build --library-name migration --arch v3 ${{ matrix.cargo-arguments }}
       - name: Executable hash
         run: solana-verify get-executable-hash target/deploy/migration.so | tee migration.so.hash
 
       # The build has the table that the repository has: the same check as
       # the tests', on the build that a cluster gets.
       - name: The build has the table
+        env:
+          CLUSTER: ${{ matrix.cluster }}
         run: |
           python3 - <<'EOF'
+          import os
           build = open("target/deploy/migration.so", "rb").read()
-          table = open("programs/migration/table/mainnet.bin", "rb").read()
+          table = open(f"programs/migration/table/{os.environ['CLUSTER']}.bin", "rb").read()
           assert len(table) == 420_000, len(table)
           assert build.count(table) == 1, "the build doesn't have the table once"
           print(f"{len(build)} bytes, the table among them")
@@ -241,7 +277,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: migration-verifiable
+          name: migration-verifiable${{ matrix.suffix }}
           path: |
             target/deploy/migration.so
             migration.so.hash

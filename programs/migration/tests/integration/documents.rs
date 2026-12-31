@@ -45,12 +45,17 @@ fn design_rows() -> Vec<String> {
     rows
 }
 
-/// Every test of the integration suite, as `module::test`: each function
-/// under `#[test]` in a module's file.
+/// Every test of the integration suite and of the devnet build's, as
+/// `module::test`: each function under `#[test]` in a module's file.
 fn suite() -> Vec<String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/integration");
+    let dir = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(name);
+        std::fs::read_dir(path).unwrap()
+    };
     let mut tests = Vec::new();
-    for entry in std::fs::read_dir(dir).unwrap() {
+    for entry in dir("integration").chain(dir("devnet")) {
         let path = entry.unwrap().path();
         let module = path.file_stem().unwrap().to_str().unwrap().to_owned();
         let source = std::fs::read_to_string(&path).unwrap();

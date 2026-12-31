@@ -8,6 +8,7 @@ The program is built with a table of every Piggy SOL Gang: for each number, 1 to
 | --- | --- |
 | [`programs/migration/table/mainnet.csv`](../programs/migration/table/mainnet.csv) | The table as people read it: `number,mint,art`, one line for each number, in order |
 | `programs/migration/table/mainnet.bin` | The table as the program is built with it: 10,000 rows of 42 bytes |
+| [`devnet.csv`](../programs/migration/table/devnet.csv) and `devnet.bin`, beside them | The same for the devnet build: test piggies #1 to #40, and zeros for every other number ([devnet.md](devnet.md)) |
 | [`programs/migration/src/cluster.rs`](../programs/migration/src/cluster.rs) | Builds the bytes into the program. The array's length holds the file to 10,000 whole rows |
 | [`scripts/table`](../scripts/table) | The tool that builds both files from their sources, and holds them to each other and to mainnet |
 
@@ -35,6 +36,13 @@ The tool takes a live piggy's number from the chain, and stops unless the indexe
 | `mainnet.bin` | `ea4b3a963d3a027aada8809d1dc2de0a1de02c5c2c24ebd8b42ae12ca9a48c09` | The program's unit tests |
 | The art of every mint | `6db409035402d9bfcee8d5f02557e148a6af4f84bf9a4df064059f2808517c04` | The program's unit tests, and the app's |
 
+Devnet's table has the same two, pinned by the devnet build's unit tests:
+
+| | SHA-256 |
+| --- | --- |
+| `devnet.bin` | `a984ac697ee627fce45cb3c246a4f33763ff33158a4acf44dd500acd38404430` |
+| The art of every test piggy's mint | `3c874a46273b2b193c67284375eff66dc4f147ccf47e30df348290e3f445b14b` |
+
 **The art hash** is one that the app can make from its own mint map, so each repository pins the same value and neither changes what a piggy becomes without the other. The recipe: for every mint that has art, the line `mint art`, with one space, the mint in base58 and the art id in lowercase hex. Order the lines by the mint's text, byte by byte. End each with a newline. Hash the whole with SHA-256.
 
 ## 4. What mainnet had
@@ -61,7 +69,7 @@ The tool is its own workspace, in `scripts/table`.
 
 ```sh
 cd scripts/table
-cargo run -- check                      # reads no network: the bytes are the CSV's, and the hashes
+cargo run -- check                      # reads no network: the bytes are the CSV's, and the hashes, for both clusters
 cargo run -- chain                      # reads mainnet: every live piggy's name is its row's number
 cargo run -- chain --indexer https://api.indexer.piggygang.net --list
 ```
@@ -81,6 +89,8 @@ A table only changes in a pull request that says why, with all of these together
 3. The art hash in the app, if the art of any mint changed.
 
 On a cluster the table changes only with a program upgrade, which the vault signs.
+
+Devnet's table changes with its test piggies ([devnet.md](devnet.md), section 4), and has to have the art of mainnet's: `check` holds it to that.
 
 ## 7. Does a table this size work
 

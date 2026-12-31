@@ -19,7 +19,7 @@ use {
     solana_transaction::{versioned::VersionedTransaction, TransactionError},
     std::{
         collections::BTreeMap,
-        sync::{Arc, Mutex},
+        sync::{Arc, LazyLock, Mutex},
     },
 };
 
@@ -28,6 +28,14 @@ const MIGRATION_SO: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/../deploy/migr
 /// The accounts that `scripts/dump-fixtures.sh` wrote, and the programs of
 /// other projects that `scripts/fetch-programs.sh` fetched.
 pub const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+/// The fixture of the collection that the build creates in: Piggy Gang's as
+/// mainnet has it, or the test collection as devnet had it before the program
+/// was its delegate.
+const COLLECTION_FIXTURE: &str = if cfg!(feature = "devnet") {
+    "devnet/collection"
+} else {
+    "piggy_gang_collection"
+};
 /// The repository's root.
 pub const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
@@ -50,6 +58,33 @@ pub const COMPUTE_BUDGET: Pubkey =
 /// The Instructions sysvar, which Token Metadata's burn takes.
 pub const SYSVAR_INSTRUCTIONS: Pubkey =
     Pubkey::from_str_const("Sysvar1nstructions1111111111111111111111111");
+
+/// What makes the build that the tests load.
+const BUILD_COMMAND: &str = if cfg!(feature = "devnet") {
+    "anchor build --ignore-keys -- --features devnet"
+} else {
+    "anchor build --ignore-keys"
+};
+
+/// The program that `anchor build` wrote. `target/deploy` has one build at a
+/// time, mainnet's or devnet's, and one refuses every call of the other's
+/// tests: a build without this cluster's table fails a test with what to run.
+fn build() -> &'static [u8] {
+    static BUILD: LazyLock<Result<Vec<u8>, String>> = LazyLock::new(|| {
+        let build = std::fs::read(MIGRATION_SO).map_err(|err| {
+            format!("loading {MIGRATION_SO} ({err}); run `{BUILD_COMMAND}` first")
+        })?;
+        // Two rows of the table are enough to tell one from the other.
+        let rows = &migration::cluster::TABLE[..2 * migration::table::ROW_LEN];
+        if !build.windows(rows.len()).any(|window| window == rows) {
+            return Err(format!(
+                "{MIGRATION_SO} is another cluster's build; run `{BUILD_COMMAND}`"
+            ));
+        }
+        Ok(build)
+    });
+    BUILD.as_deref().unwrap_or_else(|err| panic!("{err}"))
+}
 
 /// Loads `file`, a program of another project among the fixtures, at `id`.
 /// The repository doesn't commit those: `scripts/fetch-programs.sh` dumps
@@ -236,8 +271,8 @@ pub fn compute_budget(units: u32, micro_lamports: u64) -> [Instruction; 2] {
 }
 
 /// A fresh LiteSVM with the program at its declared address, Token Metadata
-/// and mpl-core as mainnet runs them, mainnet's rent, Piggy Gang's collection
-/// as mainnet has it, and a funded payer.
+/// and mpl-core as mainnet runs them, mainnet's rent, the build's collection as
+/// its cluster has it, and a funded payer.
 pub struct Test {
     pub svm: LiteSVM,
     /// Pays every transaction's fee, and signs each one.
@@ -245,14 +280,11 @@ pub struct Test {
 }
 
 impl Test {
-    /// Mainnet as it is before migrations open: the collection names no
-    /// delegate.
+    /// The cluster as it is before migrations open: mainnet's collection names
+    /// no delegate, and devnet's the app's old key.
     pub fn new() -> Self {
         let mut svm = LiteSVM::new();
-        svm.add_program_from_file(migration::ID, MIGRATION_SO)
-            .unwrap_or_else(|err| {
-                panic!("loading {MIGRATION_SO} ({err}); run `anchor build --ignore-keys` first")
-            });
+        svm.add_program(migration::ID, build()).unwrap();
         load_program(&mut svm, mpl_token_metadata::ID, "mpl_token_metadata.so");
         load_program(&mut svm, mpl_core::ID, "mpl_core.so");
         svm.set_sysvar(&solana_rent::Rent::with_lamports_per_byte(
@@ -260,7 +292,7 @@ impl Test {
         ));
         assert_eq!(svm.minimum_balance_for_rent_exemption(0), 329_600);
 
-        let (collection, account) = fixture_account("piggy_gang_collection");
+        let (collection, account) = fixture_account(COLLECTION_FIXTURE);
         assert_eq!(collection, migration::cluster::COLLECTION);
         assert_eq!(account.owner, mpl_core::ID);
         svm.set_account(collection, account).unwrap();

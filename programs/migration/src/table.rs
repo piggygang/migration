@@ -71,15 +71,36 @@ fn hex_digit(value: u8) -> char {
 mod tests {
     use {super::*, std::collections::BTreeSet};
 
-    /// The SHA-256 of `table/mainnet.bin`, which `scripts/table` prints. The
-    /// table changes only with this line, in a pull request that says why.
-    const TABLE_SHA256: &str = "ea4b3a963d3a027aada8809d1dc2de0a1de02c5c2c24ebd8b42ae12ca9a48c09";
-    /// The SHA-256 of the art each mint becomes (docs/table.md has the
-    /// recipe). The app pins the same value for its own mint map, so neither
-    /// changes what a piggy becomes without the other.
-    const ART_MAP_SHA256: &str = "6db409035402d9bfcee8d5f02557e148a6af4f84bf9a4df064059f2808517c04";
-    /// How many of the 10,000 piggies have new art.
-    const WITH_ART: usize = 9_921;
+    /// What the build's table has to be: mainnet's, or devnet's with the
+    /// `devnet` feature.
+    struct Pins {
+        /// The SHA-256 of the table's file, which `scripts/table` prints. The
+        /// table changes only with this, in a pull request that says why.
+        table: &'static str,
+        /// The SHA-256 of the art each mint becomes (docs/table.md has the
+        /// recipe). The app pins the same value for its own mint map, so
+        /// neither changes what a piggy becomes without the other.
+        art_map: &'static str,
+        /// How many of the 10,000 numbers have a piggy.
+        piggies: usize,
+        /// How many of the piggies have new art.
+        with_art: usize,
+    }
+
+    #[cfg(not(feature = "devnet"))]
+    const PINS: Pins = Pins {
+        table: "ea4b3a963d3a027aada8809d1dc2de0a1de02c5c2c24ebd8b42ae12ca9a48c09",
+        art_map: "6db409035402d9bfcee8d5f02557e148a6af4f84bf9a4df064059f2808517c04",
+        piggies: 10_000,
+        with_art: 9_921,
+    };
+    #[cfg(feature = "devnet")]
+    const PINS: Pins = Pins {
+        table: "a984ac697ee627fce45cb3c246a4f33763ff33158a4acf44dd500acd38404430",
+        art_map: "3c874a46273b2b193c67284375eff66dc4f147ccf47e30df348290e3f445b14b",
+        piggies: 40,
+        with_art: 38,
+    };
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -89,14 +110,17 @@ mod tests {
         hex(&solana_sha256_hasher::hash(bytes).to_bytes())
     }
 
+    /// The rows that have a piggy, with their numbers.
     fn rows() -> impl Iterator<Item = (u16, Row)> {
-        (1..=u16::try_from(ROWS).unwrap()).map(|number| (number, row(number).unwrap()))
+        (1..=u16::try_from(ROWS).unwrap())
+            .map(|number| (number, row(number).unwrap()))
+            .filter(|(_, row)| row.mint != [0; MINT_LEN])
     }
 
     #[test]
     fn the_table_is_the_pinned_one() {
         assert_eq!(TABLE.len(), ROWS * ROW_LEN);
-        assert_eq!(sha256(&TABLE), TABLE_SHA256);
+        assert_eq!(sha256(&TABLE), PINS.table);
     }
 
     #[test]
@@ -107,23 +131,24 @@ mod tests {
                 Some(format!("{mint} {}\n", hex(row.art()?)))
             })
             .collect();
-        assert_eq!(lines.len(), WITH_ART);
+        assert_eq!(lines.len(), PINS.with_art);
         lines.sort_unstable();
-        assert_eq!(sha256(lines.concat().as_bytes()), ART_MAP_SHA256);
+        assert_eq!(sha256(lines.concat().as_bytes()), PINS.art_map);
     }
 
     #[test]
     fn every_mint_and_every_art_is_in_the_table_once() {
         let mints: BTreeSet<&[u8]> = rows().map(|(_, row)| row.mint).collect();
-        assert_eq!(mints.len(), ROWS);
+        assert_eq!(mints.len(), PINS.piggies);
+        assert_eq!(rows().count(), PINS.piggies);
         let arts: BTreeSet<&[u8]> = rows().filter_map(|(_, row)| row.art()).collect();
-        assert_eq!(arts.len(), WITH_ART);
+        assert_eq!(arts.len(), PINS.with_art);
         // A row without art is ten zero bytes, and nothing else reads as none.
         let without: Vec<u16> = rows()
             .filter(|(_, row)| row.art().is_none())
             .map(|(number, _)| number)
             .collect();
-        assert_eq!(without.len(), ROWS - WITH_ART);
+        assert_eq!(without.len(), PINS.piggies - PINS.with_art);
         for number in without {
             assert_eq!(row(number).unwrap().art, [0; ART_LEN]);
         }
@@ -138,6 +163,7 @@ mod tests {
         assert!(row(u16::MAX).is_none());
     }
 
+    #[cfg(not(feature = "devnet"))]
     #[test]
     fn a_row_is_its_numbers_mint_and_art() {
         // The table's first and last rows, and one of the piggies without
@@ -155,6 +181,26 @@ mod tests {
         let without_art = row(804).unwrap();
         assert!(without_art.is(&pubkey!("4oU7CaHfLCkxENicTLLXW91HxaszhK8369MrP4puQtgV")));
         assert!(without_art.art().is_none());
+    }
+
+    /// The same of devnet's table, as table/devnet.csv has it. A number that
+    /// no test piggy has is a row of zeros: no token account is for that
+    /// mint, so nothing migrates under the number.
+    #[cfg(feature = "devnet")]
+    #[test]
+    fn a_row_is_its_test_piggys_mint_and_art_or_zeros() {
+        let first = row(1).unwrap();
+        assert!(first.is(&pubkey!("JDedVSTpRCoc4i7sa1Gi5vajdKAZBm6rQDvq3e1wcy1G")));
+        assert_eq!(hex(first.art().unwrap()), "0154c7a7c07a0c4efaa8");
+
+        for number in [37, 38] {
+            assert!(row(number).unwrap().art().is_none());
+        }
+        for number in 41..=10_000 {
+            let without_piggy = row(number).unwrap();
+            assert!(without_piggy.is(&Pubkey::default()));
+            assert!(without_piggy.art().is_none());
+        }
     }
 
     #[test]

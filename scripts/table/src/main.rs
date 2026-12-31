@@ -1,13 +1,15 @@
-//! The migration program's mint table: builds it from its sources, and holds
-//! it to them and to mainnet. `check` reads only the repository. `chain` and
-//! `build` read a mainnet RPC node and the PiggyGang indexer, and send
-//! nothing.
-
-mod chain;
-mod table;
+//! The migration program's mint tables: builds mainnet's from its sources and
+//! devnet's from it, and holds each to them and to mainnet. `check` and
+//! `build-devnet` read only the repository. `chain` and `build` read a mainnet RPC
+//! node and the PiggyGang indexer, and send nothing.
 
 use {
-    chain::{Endpoint, Piggy, Rpc},
+    migration_table::{
+        chain::{self, Endpoint, Piggy, Rpc},
+        devnet,
+        table::{hex, parse_art, Art, Row, Table},
+        Result,
+    },
     solana_pubkey::Pubkey,
     std::{
         collections::BTreeMap,
@@ -15,17 +17,16 @@ use {
         process::ExitCode,
         str::FromStr,
     },
-    table::{hex, parse_art, Art, Row, Table},
 };
 
-pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
 const USAGE: &str = "\
-The migration program's mint table.
+The migration program's mint tables: mainnet's, and devnet's of the test
+piggies.
 
   table check
-      Reads no network. The CSV is a table, and the bytes the program is built
-      with are the CSV's. Prints the table's hashes.
+      Reads no network. Each CSV is a table, the bytes the program is built
+      with are the CSV's, and devnet's table gives each number the art that
+      mainnet's does. Prints the tables' hashes.
 
   table chain [--rpc <url>] [--indexer <url>] [--list]
       Holds the table to mainnet: every live piggy's on-chain name is `#` and
@@ -38,7 +39,11 @@ The migration program's mint table.
       the 10,000 mints, the app's map of a mint to its art, the number in each
       live piggy's on-chain name, and the indexer's number for a burned one.
 
-  --dir <dir>      Where mainnet.csv and mainnet.bin are [programs/migration/table]
+  table build-devnet [--mints <file>]
+      Writes devnet's CSV and bytes, and reads no network: the test piggies
+      that `devnet mint` makes, or the ones in a file of `number,mint` lines.
+
+  --dir <dir>      Where the CSVs and the bytes are [programs/migration/table]
   --rpc <url>      A mainnet RPC node [$MAINNET_RPC_URL, or the public endpoint].
                    Never printed, since it can carry an API key.
   --indexer <url>  The PiggyGang indexer [build: https://api.indexer.piggygang.net]
@@ -74,7 +79,7 @@ impl Args {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--list" => list = true,
-                "--dir" | "--rpc" | "--indexer" | "--mint-list" | "--mint-map" => {
+                "--dir" | "--rpc" | "--indexer" | "--mint-list" | "--mint-map" | "--mints" => {
                     let value = args.next().ok_or_else(|| format!("{arg} takes a value"))?;
                     values.insert(arg.clone(), value.clone());
                 }
@@ -121,6 +126,7 @@ fn run(args: &[String]) -> Result<()> {
         "check" => check(&args),
         "chain" => chain(&args),
         "build" => build(&args),
+        "build-devnet" => build_devnet(&args),
         "help" | "--help" | "-h" => {
             print!("{USAGE}");
             Ok(())
@@ -129,13 +135,14 @@ fn run(args: &[String]) -> Result<()> {
     }
 }
 
-/// The table in `dir`: its CSV, once the bytes beside it are the CSV's.
-fn committed(dir: &Path) -> Result<Table> {
-    let csv = dir.join("mainnet.csv");
+/// The table `cluster` in `dir`: its CSV, once the bytes beside it are the
+/// CSV's.
+fn committed(dir: &Path, cluster: &str) -> Result<Table> {
+    let csv = dir.join(format!("{cluster}.csv"));
     let table = std::fs::read_to_string(&csv)
         .map_err(|err| format!("reading {}: {err}", csv.display()))
         .and_then(|csv| Table::from_csv(&csv).map_err(|err| err.to_string()))?;
-    let bin = dir.join("mainnet.bin");
+    let bin = dir.join(format!("{cluster}.bin"));
     let bytes = std::fs::read(&bin).map_err(|err| format!("reading {}: {err}", bin.display()))?;
     if Table::from_bytes(&bytes)? != table {
         return Err(format!(
@@ -148,24 +155,61 @@ fn committed(dir: &Path) -> Result<Table> {
     Ok(table)
 }
 
-fn print_hashes(table: &Table) {
+/// Mainnet's table in `dir`, which has a row for every number.
+fn mainnet(dir: &Path) -> Result<Table> {
+    committed(dir, "mainnet")?.whole()
+}
+
+fn write(dir: &Path, cluster: &str, table: &Table) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join(format!("{cluster}.csv")), table.to_csv())?;
+    std::fs::write(dir.join(format!("{cluster}.bin")), table.to_bytes())?;
+    println!("wrote {cluster}.csv and {cluster}.bin to {}", dir.display());
+    Ok(())
+}
+
+fn print_hashes(cluster: &str, table: &Table) {
     println!(
-        "rows: {}, {} with art",
+        "{cluster} rows: {}, {} with art",
         table.rows().len(),
         table.with_art()
     );
-    println!("mainnet.bin sha256: {}", table.sha256());
-    println!("art map sha256:     {}", table.art_map_sha256());
+    println!("{cluster}.bin sha256: {}", table.sha256());
+    println!("{cluster} art map sha256: {}", table.art_map_sha256());
 }
 
 fn check(args: &Args) -> Result<()> {
-    let table = committed(&args.dir())?;
-    print_hashes(&table);
+    let mainnet = mainnet(&args.dir())?;
+    print_hashes("mainnet", &mainnet);
+    let devnet = committed(&args.dir(), "devnet")?;
+    let mints: Vec<(u16, Pubkey)> = devnet
+        .rows()
+        .iter()
+        .map(|row| (row.number, row.mint))
+        .collect();
+    if devnet::table(&mainnet, &mints)? != devnet {
+        return Err("devnet's table gives a number another art than mainnet's".into());
+    }
+    print_hashes("devnet", &devnet);
+    Ok(())
+}
+
+fn build_devnet(args: &Args) -> Result<()> {
+    let mints = match args.get("--mints") {
+        Some(path) => {
+            let source = Source::read(path)?;
+            devnet::parse_mints(std::str::from_utf8(&source.bytes)?)?
+        }
+        None => devnet::mints()?,
+    };
+    let table = devnet::table(&mainnet(&args.dir())?, &mints)?;
+    write(&args.dir(), "devnet", &table)?;
+    print_hashes("devnet", &table);
     Ok(())
 }
 
 fn chain(args: &Args) -> Result<()> {
-    let table = committed(&args.dir())?;
+    let table = mainnet(&args.dir())?;
     // Before the scan, which takes minutes: an endpoint that isn't one fails
     // here.
     let index_api = args.get("--indexer").map(Endpoint::new).transpose()?;
@@ -214,7 +258,7 @@ fn chain(args: &Args) -> Result<()> {
         return Err(format!("{wrong} rows aren't what mainnet has").into());
     }
     println!("every live piggy's on-chain name is its row's number");
-    print_hashes(&table);
+    print_hashes("mainnet", &table);
     Ok(())
 }
 
@@ -271,24 +315,18 @@ fn build(args: &Args) -> Result<()> {
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let table = Table::new(rows)?;
+    let table = Table::new(rows)?.whole()?;
 
     // In the table's order, for the report.
     let by_mint: BTreeMap<Pubkey, &Piggy> =
         piggies.iter().map(|piggy| (piggy.mint, piggy)).collect();
     let ordered: Vec<&Piggy> = table.rows().iter().map(|row| by_mint[&row.mint]).collect();
 
-    let dir = args.dir();
-    std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join("mainnet.csv"), table.to_csv())?;
-    std::fs::write(dir.join("mainnet.bin"), table.to_bytes())?;
-
     println!("mint list sha256:   {}", mint_list.sha256);
     println!("mint map sha256:    {}", mint_map.sha256);
     report_of(&table, &ordered, slot, args.list);
-    print_hashes(&table);
-    println!("wrote mainnet.csv and mainnet.bin to {}", dir.display());
-    Ok(())
+    print_hashes("mainnet", &table);
+    write(&args.dir(), "mainnet", &table)
 }
 
 fn report(table: &Table, piggies: &[Piggy], slot: u64, list: bool) {
@@ -406,18 +444,40 @@ fn parse_mint_map(bytes: &[u8]) -> Result<BTreeMap<Pubkey, Art>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use {super::*, migration_table::table::ROWS};
+
+    fn dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../programs/migration/table")
+    }
 
     /// The table the program is built with is the one people read.
     #[test]
     fn the_bytes_are_the_csvs() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../programs/migration/table");
-        let table = committed(&dir).unwrap();
-        assert_eq!(table.rows().len(), table::ROWS);
-        // The CSV is written one way, so a table that is the same is the
-        // same file.
-        let csv = std::fs::read_to_string(dir.join("mainnet.csv")).unwrap();
-        assert_eq!(table.to_csv(), csv);
+        assert_eq!(mainnet(&dir()).unwrap().rows().len(), ROWS);
+        for cluster in ["mainnet", "devnet"] {
+            let table = committed(&dir(), cluster).unwrap();
+            // The CSV is written one way, so a table that is the same is the
+            // same file.
+            let csv = std::fs::read_to_string(dir().join(format!("{cluster}.csv"))).unwrap();
+            assert_eq!(table.to_csv(), csv);
+        }
+    }
+
+    /// Devnet's table is the test piggies that `devnet mint` makes, with
+    /// mainnet's art, and no mint of mainnet's gets into it.
+    #[test]
+    fn devnets_table_is_the_test_piggies() {
+        let mainnet = mainnet(&dir()).unwrap();
+        let table = devnet::table(&mainnet, &devnet::mints().unwrap()).unwrap();
+        assert_eq!(committed(&dir(), "devnet").unwrap(), table);
+        assert_eq!(table.rows().len(), 40);
+        // #37 and #38 have no new art: a test piggy to refuse an upgrade of.
+        assert_eq!(table.with_art(), 38);
+        for (row, original) in table.rows().iter().zip(mainnet.rows()) {
+            assert_eq!((row.number, row.art), (original.number, original.art));
+        }
+        assert!(devnet::table(&mainnet, &[(1, mainnet.rows()[0].mint)]).is_err());
+        assert!(devnet::table(&mainnet, &[(10_001, table.rows()[0].mint)]).is_err());
     }
 
     /// The hash that a build reports is of the bytes the table was built

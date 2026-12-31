@@ -6,11 +6,11 @@ This repository is the Anchor program behind Piggy Migration. It has one instruc
 
 |  |  |
 | --- | --- |
-| Program ID | Not chosen yet: [a placeholder that no key signs for](#program-id) |
+| Program ID | On mainnet, not chosen yet: [a placeholder that no key signs for](#program-id). On devnet, `HNfFXyCjMubT2Jr4kuQJDFnWd5G1kgLVEXWk6yHnkjK7` ([docs/devnet.md](docs/devnet.md)) |
 | Framework | Anchor 1.2.2 on the Solana 3 crates, tested in-process on LiteSVM |
 | NFTs | Burns Metaplex Token Metadata NFTs, creates a Metaplex Core asset |
 | Interface | [`idls/migration.json`](idls/migration.json), and [docs/migrate.md](docs/migrate.md) |
-| Status | Built and tested. **Unaudited, and deployed nowhere.** It has no power over the collection until the collection's root names its delegate, which comes last ([design](docs/design.md), section 8). |
+| Status | Built and tested. **Unaudited, and not on mainnet.** It has no power over the collection until the collection's root names its delegate, which comes last ([design](docs/design.md), section 8). |
 
 ## Contents
 
@@ -21,6 +21,7 @@ This repository is the Anchor program behind Piggy Migration. It has one instruc
 - [Toolchain](#toolchain), [Build](#build) and [Test](#test)
 - [CI](#ci)
 - [Verified build](#verified-build)
+- [Devnet](#devnet)
 - [Program ID](#program-id)
 - [Keys](#keys)
 - [Dependencies](#dependencies)
@@ -147,11 +148,11 @@ Both scripts take `MAINNET_RPC_URL`. The URL can carry an API key, so neither pr
 
 | Job | What |
 | --- | --- |
-| `check` | The pins agree, fmt, clippy with warnings denied, `anchor build --ignore-keys`, and the LiteSVM suite: on Anchor's build, and again on the verifiable build |
-| `table` | The table tool's own fmt, clippy and tests, and `check`: the bytes are the CSV's |
+| `check` | The pins agree, fmt, clippy with warnings denied, `anchor build --ignore-keys`, and the LiteSVM suite: on Anchor's build, and again on the verifiable build. Then the devnet build and its tests, the same way |
+| `table` | The table tool's own fmt, clippy and tests, and `check`: the bytes are the CSV's, for both clusters |
 | `audit` | RustSec's advisories against both lockfiles |
 | `licenses` | Every dependency's license against `deny.toml` |
-| `verifiable` | The Docker build, and its hash |
+| `verifiable`, `verifiable-devnet` | The Docker build for each cluster, and its hash |
 | `secrets` | gitleaks over every commit, with the Solana key rules in `.gitleaks.toml` |
 
 ### Runners
@@ -177,11 +178,17 @@ The build runs in the Docker image that `solana-verify` picks from `[workspace.m
 solana-verify get-program-hash <program id> -u <cluster>
 ```
 
+## Devnet
+
+`anchor build --ignore-keys -- --features devnet` is the build for devnet: another address, a test collection, and a table of test piggies. `cargo test -p migration --features devnet` runs its tests. `scripts/deploy-devnet.sh` deploys it, and the `devnet` tool in `scripts/table` mints the test piggies, opens and closes migrations, migrates a pair and checks all of it. [docs/devnet.md](docs/devnet.md) has the addresses and the steps.
+
+`target/deploy` has one build at a time, so run `anchor build --ignore-keys` again before mainnet's tests.
+
 ## Program ID
 
 The program's address is in one file, [`programs/migration/src/cluster.rs`](programs/migration/src/cluster.rs), with everything else that differs from one cluster to the next: the collection, the mint table and where the new piggies' metadata is.
 
-**The address there is a placeholder.** It is off the curve, so no key signs for it and nothing can be deployed to it by mistake. The tests load the build at that address, so they need no key.
+**Mainnet's address there is a placeholder.** It is off the curve, so no key signs for it and nothing can be deployed to it by mistake. The tests load the build at that address, so they need no key.
 
 Before the outside review freezes a commit, the mainnet program's own key takes its place: the review is of the build that is deployed, and the address is part of the build. Then:
 
@@ -201,8 +208,8 @@ git config core.hooksPath .githooks   # once per clone; needs gitleaks
 
 | Key | Needed for |
 | --- | --- |
-| The program's own key | The first deploy to a cluster only. After that the address is permanent, and only the upgrade authority can change the program |
-| The upgrade authority | Every deploy. On mainnet it is the collection's root, the Squads vault, from the first day |
+| The program's own key, one for each cluster | The first deploy to the cluster only. After that the address is permanent, and only the upgrade authority can change the program |
+| The upgrade authority | Every deploy. It is the collection's root: on mainnet the Squads vault, from the first day, and on devnet the test collection's key |
 
 The program holds no key and asks for none: a migration is signed by its holder alone.
 
@@ -222,13 +229,15 @@ programs/migration/
   src/table.rs                  reading the mint table, and its unit tests
   src/cluster.rs                what differs per cluster: address, collection, table, metadata base
   src/error.rs, constants.rs    the errors, and the two seeds
-  table/                        the mint table: mainnet.csv and mainnet.bin
+  table/                        the mint table, a .csv and a .bin for each cluster
   tests/integration/            the LiteSVM suite, one binary
-  tests/fixtures/               mainnet's accounts, and the pins of its programs
-idls/migration.json             the IDL of record
-scripts/table/                  the tool that builds and checks the table
+  tests/devnet/                 the devnet build's tests, another
+  tests/fixtures/               mainnet's accounts, the pins of its programs, and devnet's collection
+idls/migration.json             the IDL of record, and migration-devnet.json devnet's
+scripts/table/                  the tool that builds and checks the table, and the one that sets devnet up
+scripts/deploy-devnet.sh        the devnet deploy
 scripts/*.sh                    fetch and dump the fixtures, the license check, the secret scan's test
-docs/                           the design, the instruction, the table, the tests
+docs/                           the design, the instruction, the table, devnet, the tests
 ```
 
 ## Further reading
@@ -236,6 +245,7 @@ docs/                           the design, the instruction, the table, the test
 - [docs/design.md](docs/design.md): the approved design, with who can take the collection and the order of going live
 - [docs/migrate.md](docs/migrate.md): the instruction as built
 - [docs/table.md](docs/table.md): the mint table
+- [docs/devnet.md](docs/devnet.md): the program on devnet, and how to set it up
 - [docs/tests.md](docs/tests.md): what the tests prove
 - [SECURITY.md](SECURITY.md): how to report a vulnerability
 

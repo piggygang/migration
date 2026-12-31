@@ -2,7 +2,7 @@
 
 Migrations run through a small on-chain program that becomes the Piggy Gang collection's update delegate. No server holds a key that can change the collection.
 
-- **Status:** approved on 2026-12-29, and built in this repository since. Nothing is deployed, and nothing has been sent on chain. The work goes in this order: the build, a devnet deploy, an outside review, the mainnet deploy, and last the step that adds the delegate.
+- **Status:** approved on 2026-12-29, and built in this repository since. Nothing is on mainnet, and nothing has been sent there. The work goes in this order: the build, a devnet deploy, an outside review, the mainnet deploy, and last the step that adds the delegate.
 - **Date:** 2026-12-29
 - **This copy:** the approved text. Only the references and the name changed: a step is named in plain words instead of by its ticket, the program and its instruction have the name they were given after the approval, and what the build has measured since is noted in brackets, with where to find it.
 
@@ -132,6 +132,8 @@ The order is the safety rule: **the delegate comes last**. Until then the progra
 7. **The team's own migration first, then the app opens.** The collection's owner sends every mainnet transaction.
 
 **The devnet build differs in one file:** program address, collection, mint table and metadata base. Devnet's test piggies come from a pool minted in advance, so they can be listed. A refill means rebuilding the devnet table. Each cluster has its own program address, so a devnet build put at the mainnet address refuses every call.
+
+[Built: [devnet.md](devnet.md) has the devnet build, its test piggies and the steps. The metadata base is the same on both clusters.]
 
 ## 9. What the tests must prove
 

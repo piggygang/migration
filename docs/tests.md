@@ -4,7 +4,7 @@ Every row of the [design](design.md)'s section 9, in its order, with the tests t
 
 The tests run in LiteSVM, in-process, against the build of this repository and against mainnet's own Token Metadata, mpl-core and Squads v4, pinned by their hashes ([README](../README.md#fixtures)). The collection, the multisig whose vault is its root, and the piggies are mainnet's accounts, read on 2026-12-29: each piggy's mint, metadata and master edition byte for byte, with its token in a wallet of the test's. The multisig is mainnet's but for its two members, which are keys of the test's.
 
-A test is named by its module and its function, and is in `programs/migration/tests/integration/<module>.rs`. A refusal is held to having changed nothing: both piggies, the collection, the new piggy's address and the holder's balance are compared before and after.
+A test is named by its module and its function, and is in `programs/migration/tests/integration/<module>.rs`. The `devnet` tests are in `programs/migration/tests/devnet`, and run against the devnet build. A refusal is held to having changed nothing: both piggies, the collection, the new piggy's address and the holder's balance are compared before and after.
 
 ## 1. The design's rows
 
@@ -126,3 +126,18 @@ Works, in either role.
 | The documents are held to the code | `documents::every_row_of_the_design_has_its_tests`, `documents::the_documents_have_the_measured_figures`, `documents::no_document_names_a_ticket_or_a_private_repository` |
 
 The table itself has unit tests in `programs/migration/src/table.rs`: its pinned hash, the pinned hash of the art each mint becomes, every mint and art once, and the rows at both ends ([table.md](table.md)).
+
+## 3. The devnet build
+
+[devnet.md](devnet.md) has what differs. The two builds share everything but `src/cluster.rs`, so these tests hold what is devnet's own, with the instructions that the `devnet` tool sends.
+
+| What | Tests |
+| --- | --- |
+| The build has devnet's address, collection and table, and the tool has the same | `devnet::the_tool_and_the_build_agree`, `devnet::the_devnet_build_has_devnets_table`, `devnet::the_devnet_idl_of_record_is_the_built_one` |
+| Put at the mainnet address, it refuses every call | `devnet::the_devnet_build_refuses_every_call_at_mainnets_address` |
+| The root alone mints the test piggies, which are like mainnet's | `devnet::the_root_alone_mints_every_test_piggy`, `devnet::a_test_piggy_is_like_mainnets_of_its_number` |
+| Opening takes the app's old key off the collection, which then can't create | `devnet::opening_takes_the_apps_key_off_the_collection` |
+| A holder alone migrates two test piggies | `devnet::a_holder_alone_migrates_two_test_piggies` |
+| Migrations close, and open again | `devnet::migrations_close_and_open_again` |
+| Nothing but a test piggy migrates | `devnet::a_mainnet_piggy_is_refused`, `devnet::a_number_without_a_test_piggy_is_refused` |
+| The page has the addresses and the figures | `devnet::the_devnet_page_has_the_addresses_and_the_figures` |
