@@ -4,8 +4,10 @@
 //! accounts among the fixtures: Piggy Gang's collection, the multisig whose
 //! vault is its root, and piggies.
 //!
-//! One test binary with modules, so the suite links LiteSVM once.
+//! One test binary with modules, so the suite links LiteSVM once. It is about
+//! mainnet's build: the devnet build's tests are in `tests/devnet`.
 
+#![cfg(not(feature = "devnet"))]
 // Test code may panic, index and compute freely; the workspace lints are for
 // program code, the pedantic group's among them.
 #![allow(

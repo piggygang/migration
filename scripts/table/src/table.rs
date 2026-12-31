@@ -8,7 +8,8 @@ use {
     std::{collections::BTreeSet, fmt::Write as _, str::FromStr},
 };
 
-/// One row per number, 1 to 10,000.
+/// One row per number, 1 to 10,000: the rows of the program's table, some of
+/// which are empty on devnet.
 pub const ROWS: usize = 10_000;
 /// A row's art id: ten bytes, written as twenty hex digits.
 pub const ART_LEN: usize = 10;
@@ -30,23 +31,30 @@ pub struct Row {
     pub art: Option<Art>,
 }
 
-/// The rows of a table, in the order of their numbers, checked: every number
-/// once, every mint once and every art id once.
+/// The rows of a table, in the order of their numbers, checked: no number, no
+/// mint and no art id twice. Mainnet's has every number (`whole`), and
+/// devnet's has the test piggies' alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Table(Vec<Row>);
 
 impl Table {
     pub fn new(mut rows: Vec<Row>) -> Result<Self> {
         rows.sort_by_key(|row| row.number);
-        if rows.len() != ROWS {
-            return Err(format!("{} rows: a table has {ROWS}", rows.len()).into());
-        }
         let (mut mints, mut arts) = (BTreeSet::new(), BTreeSet::new());
-        for (index, row) in rows.iter().enumerate() {
-            if usize::from(row.number) != index + 1 {
+        let mut last = 0;
+        for row in &rows {
+            if row.number == 0 || usize::from(row.number) > ROWS {
+                return Err(
+                    format!("the number {}: the numbers are 1 to {ROWS}", row.number).into(),
+                );
+            }
+            if row.number == last {
+                return Err(format!("the number {last} has two rows").into());
+            }
+            last = row.number;
+            if row.mint == Pubkey::default() {
                 return Err(format!(
-                    "row {} has the number {}: the numbers are 1 to {ROWS}, each once",
-                    index + 1,
+                    "#{} has a mint of zeros, which is how a row says it has none",
                     row.number
                 )
                 .into());
@@ -68,6 +76,15 @@ impl Table {
             }
         }
         Ok(Self(rows))
+    }
+
+    /// The table, once it has a row for every number, as mainnet's has.
+    pub fn whole(self) -> Result<Self> {
+        // No number is twice, and each is 1 to `ROWS`.
+        if self.0.len() != ROWS {
+            return Err(format!("{} rows: a whole table has {ROWS}", self.0.len()).into());
+        }
+        Ok(self)
     }
 
     pub fn rows(&self) -> &[Row] {
@@ -108,12 +125,18 @@ impl Table {
 
     /// The table as the program is built with it: `ROW_LEN` bytes for each
     /// number, the mint and then the art id, which is zeros where there is
-    /// none.
+    /// none. A number without a row is zeros throughout.
     pub fn to_bytes(&self) -> Vec<u8> {
+        let mut rows = self.0.iter().peekable();
         let mut bytes = Vec::with_capacity(ROWS * ROW_LEN);
-        for row in &self.0 {
-            bytes.extend_from_slice(row.mint.as_ref());
-            bytes.extend_from_slice(&row.art.unwrap_or_default());
+        for number in 1..=ROWS {
+            match rows.next_if(|row| usize::from(row.number) == number) {
+                Some(row) => {
+                    bytes.extend_from_slice(row.mint.as_ref());
+                    bytes.extend_from_slice(&row.art.unwrap_or_default());
+                }
+                None => bytes.extend_from_slice(&[0; ROW_LEN]),
+            }
         }
         bytes
     }
@@ -129,6 +152,7 @@ impl Table {
         let rows = bytes
             .chunks_exact(ROW_LEN)
             .zip(1_u16..)
+            .filter(|(row, _)| row.iter().any(|byte| *byte != 0))
             .map(|(row, number)| {
                 let (mint, art) = row.split_at(32);
                 let mint = Pubkey::try_from(mint).map_err(|err| err.to_string())?;
@@ -257,6 +281,28 @@ mod tests {
         assert!(table.to_csv().ends_with(",\n"));
     }
 
+    /// Devnet's table has the test piggies' numbers alone: every other row of
+    /// the program's bytes is zeros, and reads back as no row.
+    #[test]
+    fn a_number_without_a_piggy_is_a_row_of_zeros() {
+        let some: Vec<Row> = rows()
+            .into_iter()
+            .filter(|row| [2, 3, 9_999].contains(&row.number))
+            .collect();
+        let table = Table::new(some).unwrap();
+        let bytes = table.to_bytes();
+        assert_eq!(bytes.len(), ROWS * ROW_LEN);
+        assert_eq!(bytes[..ROW_LEN], [0; ROW_LEN]);
+        assert_eq!(bytes[ROW_LEN..ROW_LEN + 32], *table.rows()[0].mint.as_ref());
+        assert_eq!(Table::from_bytes(&bytes).unwrap(), table);
+        assert_eq!(Table::from_csv(&table.to_csv()).unwrap(), table);
+
+        // An art id without a mint is no row, and no empty one either.
+        let mut stray = bytes;
+        stray[ROW_LEN - 1] = 1;
+        assert!(Table::from_bytes(&stray).is_err());
+    }
+
     #[test]
     fn the_rows_come_in_the_order_of_their_numbers() {
         let mut shuffled = rows();
@@ -266,9 +312,20 @@ mod tests {
 
     #[test]
     fn a_table_has_every_number_mint_and_art_once() {
+        assert!(Table::new(rows()).unwrap().whole().is_ok());
         let mut short = rows();
         short.pop();
-        assert!(Table::new(short).is_err());
+        assert!(Table::new(short).unwrap().whole().is_err());
+
+        for outside in [0, 10_001] {
+            let mut strange = rows();
+            strange[0].number = outside;
+            assert!(Table::new(strange).is_err(), "{outside}");
+        }
+
+        let mut zero_mint = rows();
+        zero_mint[0].mint = Pubkey::default();
+        assert!(Table::new(zero_mint).is_err());
 
         let mut repeated_number = rows();
         repeated_number[1].number = 1;

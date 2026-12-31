@@ -1,12 +1,13 @@
 [package]
 name = "migration-table"
 version = "0.1.0"
-description = "Builds the migration program's mint table from its sources, and checks it against the chain"
+description = "Builds the migration program's mint tables and checks them, and sets the program up on devnet"
 repository = "https://github.com/piggygang/migration"
 license = "MIT"
 edition = "2021"
 rust-version = "1.95"
 publish = false
+default-run = "table"
 
 # Its own workspace, outside the program workspace: `cargo build-sbf` builds
 # every workspace member for SBF, and a tool that reads files and runs curl
@@ -14,20 +15,45 @@ publish = false
 [workspace]
 resolver = "3"
 
+# What the two tools share. The program's devnet tests send the instructions
+# that `devnet` sends.
+[lib]
+name = "migration_table"
+path = "src/lib.rs"
+
+# Builds the mint tables and checks them. It sends nothing.
 [[bin]]
 name = "table"
 path = "src/main.rs"
 
+# Sets the program up on devnet, and sends transactions there (docs/devnet.md).
+[[bin]]
+name = "devnet"
+path = "src/bin/devnet.rs"
+
 [dependencies]
-# An account's data, as an RPC node returns it.
+# An account's data, as an RPC node returns it, and a transaction, as one takes
+# it.
 base64 = "0.23"
+bincode = "1"
+# The test collection's instructions, as the program's tests build them.
+mpl-core = "0.12.1"
 # The Solana 3 build anchor-spl pins for the program; 5.1.1 is still Solana 2.
 # The tool reads a mint's metadata the way Token Metadata does.
 mpl-token-metadata = "=5.1.2-alpha.2"
 serde_json = "1"
-solana-pubkey = "3"
+solana-hash = "4"
+solana-instruction = "3"
+solana-keypair = "3"
+solana-message = "4"
+solana-pubkey = "4"
 # The table's hash, and the hash of the art it gives each mint.
 solana-sha256-hasher = { version = "3", features = ["sha2"] }
+solana-signer = "3"
+solana-system-interface = { version = "3", features = ["bincode"] }
+solana-transaction = { version = "4", features = ["serde"] }
+spl-associated-token-account-interface = "2"
+spl-token-interface = "2"
 
 [lints.rust]
 unsafe_code = "deny"

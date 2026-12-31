@@ -4,7 +4,7 @@ Report a vulnerability privately, never in a public issue, pull request or discu
 
 ## Status of the program
 
-**The program is unaudited, and deployed nowhere.** It has no power over any collection until the collection's root names its delegate, and that comes last: after a devnet run, an outside review of a frozen commit, and a mainnet deploy whose hash is the reviewed build's ([docs/design.md](docs/design.md), section 8).
+**The program is unaudited, and not on mainnet.** Its devnet build is for test piggies and a test collection, which are worth nothing ([docs/devnet.md](docs/devnet.md)). It has no power over Piggy Gang's collection until the collection's root names its delegate, and that comes last: after a devnet run, an outside review of a frozen commit, and a mainnet deploy whose hash is the reviewed build's ([docs/design.md](docs/design.md), section 8).
 
 ## Reporting a vulnerability
 

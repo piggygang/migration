@@ -1,15 +1,24 @@
-//! What the tool reads over the network, and nothing here writes: every
-//! piggy's mint and metadata from a mainnet RPC node, and every piggy's
-//! number from the PiggyGang indexer. Both go through `curl`, so the tool
-//! itself links no network or TLS code.
+//! What the two tools do over the network. `table` reads: every piggy's mint
+//! and metadata from a mainnet RPC node, and every piggy's number from the
+//! PiggyGang indexer. `devnet` reads a devnet node and sends it transactions,
+//! which a mainnet node is never sent: `Devnet` is the one type that sends, and
+//! it takes no mainnet node. All of it goes through `curl`, so the tools
+//! themselves link no network or TLS code.
 
 use {
     crate::Result,
     base64::{engine::general_purpose::STANDARD as BASE64, Engine},
     mpl_token_metadata::{accounts::Metadata, types::TokenStandard},
     serde_json::{json, Value},
+    solana_hash::Hash,
+    solana_instruction::Instruction,
+    solana_keypair::Keypair,
+    solana_message::Message,
     solana_pubkey::Pubkey,
+    solana_signer::Signer,
+    solana_transaction::Transaction,
     std::{
+        cell::Cell,
         collections::BTreeMap,
         io::Write,
         process::{Command, Stdio},
@@ -27,6 +36,9 @@ const PAUSE: Duration = Duration::from_millis(250);
 /// time: a public endpoint turns a burst away now and then.
 const ATTEMPTS: u32 = 8;
 const MAINNET_GENESIS_HASH: &str = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+const DEVNET_GENESIS_HASH: &str = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+/// Between two looks at whether a transaction has landed.
+const POLL: Duration = Duration::from_secs(2);
 const TOKEN_PROGRAM: Pubkey = Pubkey::from_str_const("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 /// A mint account of the Token program: its supply is the eight bytes after
 /// its optional mint authority.
@@ -144,7 +156,9 @@ fn retried<T>(what: &str, mut read: impl FnMut() -> Result<T>) -> Result<T> {
 
 /// An account as the cluster holds it.
 pub struct Account {
+    pub lamports: u64,
     pub owner: Pubkey,
+    pub executable: bool,
     pub data: Vec<u8>,
 }
 
@@ -165,14 +179,16 @@ impl Rpc {
     }
 
     fn call(&self, method: &str, params: &Value) -> Result<Value> {
+        retried(method, || self.call_once(method, params))
+    }
+
+    fn call_once(&self, method: &str, params: &Value) -> Result<Value> {
         let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-        retried(method, || {
-            let mut response = curl(&self.endpoint, &self.endpoint.url, Some(&request))?;
-            match response.get_mut("result") {
-                Some(result) => Ok(result.take()),
-                None => Err(format!("the node answered {}", response["error"]).into()),
-            }
-        })
+        let mut response = curl(&self.endpoint, &self.endpoint.url, Some(&request))?;
+        match response.get_mut("result") {
+            Some(result) => Ok(result.take()),
+            None => Err(format!("the node answered {}", response["error"]).into()),
+        }
     }
 
     /// The newest slot that the cluster has finalized.
@@ -185,11 +201,15 @@ impl Rpc {
     /// The accounts at `addresses`, in their order, as the cluster has
     /// finalized them at `slot` or later: `None` where it has none.
     pub fn accounts(&self, addresses: &[Pubkey], slot: u64) -> Result<Vec<Option<Account>>> {
+        let config =
+            json!({ "encoding": "base64", "commitment": "finalized", "minContextSlot": slot });
+        self.accounts_as(addresses, &config)
+    }
+
+    fn accounts_as(&self, addresses: &[Pubkey], config: &Value) -> Result<Vec<Option<Account>>> {
         let mut accounts = Vec::with_capacity(addresses.len());
         for chunk in addresses.chunks(ACCOUNTS_PER_CALL) {
             let keys: Vec<String> = chunk.iter().map(Pubkey::to_string).collect();
-            let config =
-                json!({ "encoding": "base64", "commitment": "finalized", "minContextSlot": slot });
             let result = self.call("getMultipleAccounts", &json!([keys, config]))?;
             let values = result["value"]
                 .as_array()
@@ -214,9 +234,200 @@ fn account(value: &Value) -> Result<Account> {
         .ok_or("an account without an owner")?;
     let data = value["data"][0].as_str().ok_or("an account without data")?;
     Ok(Account {
+        lamports: value["lamports"]
+            .as_u64()
+            .ok_or("an account without lamports")?,
         owner: Pubkey::from_str(owner).map_err(|err| err.to_string())?,
+        executable: value["executable"].as_bool().unwrap_or_default(),
         data: BASE64.decode(data)?,
     })
+}
+
+/// What a node says a transaction would do.
+pub struct Simulated {
+    /// Why it would fail, as the node has it, or `None` if it would go through.
+    pub error: Option<Value>,
+    pub logs: Vec<String>,
+}
+
+impl Simulated {
+    /// The number of the program error that it would fail with, if it is one.
+    pub fn custom_error(&self) -> Option<u64> {
+        self.error.as_ref()?["InstructionError"][1]["Custom"].as_u64()
+    }
+}
+
+/// A devnet RPC node, or a validator on this machine that stands in for one:
+/// the only node that is sent anything.
+pub struct Devnet {
+    rpc: Rpc,
+    /// The slot that the last transaction landed in. An endpoint can be many
+    /// nodes, of which the next one to answer may be behind: every read asks
+    /// for a node that has got this far.
+    landed: Cell<u64>,
+}
+
+impl Devnet {
+    /// The node at `endpoint`, once it has said that it serves devnet. One on
+    /// this machine may serve a cluster of its own, and never mainnet: a
+    /// tunnel to a mainnet node is on this machine too.
+    pub fn new(endpoint: Endpoint) -> Result<Self> {
+        let local = endpoint.protocol == "=http";
+        let rpc = Rpc { endpoint };
+        let genesis = rpc.call("getGenesisHash", &json!([]))?;
+        if !may_be_sent_to(genesis.as_str().unwrap_or_default(), local) {
+            return Err("the RPC node doesn't serve devnet".into());
+        }
+        let landed = Cell::new(0);
+        Ok(Self { rpc, landed })
+    }
+
+    /// The accounts at `addresses`, in their order, as the cluster has
+    /// confirmed them: `None` where it has none.
+    pub fn accounts(&self, addresses: &[Pubkey]) -> Result<Vec<Option<Account>>> {
+        let config = json!({
+            "encoding": "base64",
+            "commitment": "confirmed",
+            "minContextSlot": self.landed.get(),
+        });
+        self.rpc.accounts_as(addresses, &config)
+    }
+
+    pub fn account(&self, address: &Pubkey) -> Result<Option<Account>> {
+        Ok(self.accounts(&[*address])?.pop().flatten())
+    }
+
+    /// The lamports that keep an account of `bytes` bytes.
+    pub fn rent(&self, bytes: u64) -> Result<u64> {
+        self.rpc
+            .call("getMinimumBalanceForRentExemption", &json!([bytes]))?
+            .as_u64()
+            .ok_or_else(|| "the node named no rent".into())
+    }
+
+    /// What `instructions` would do in a transaction that `payer` pays for, if
+    /// every key it asks for had signed it. Nothing is signed or sent.
+    pub fn simulate(&self, instructions: &[Instruction], payer: &Pubkey) -> Result<Simulated> {
+        let transaction = Transaction::new_unsigned(Message::new(instructions, Some(payer)));
+        self.simulated(&transaction)
+    }
+
+    fn simulated(&self, transaction: &Transaction) -> Result<Simulated> {
+        let config = json!({
+            "encoding": "base64",
+            "commitment": "confirmed",
+            "sigVerify": false,
+            "replaceRecentBlockhash": true,
+            "minContextSlot": self.landed.get(),
+        });
+        let result = self.rpc.call(
+            "simulateTransaction",
+            &json!([encoded(transaction)?, config]),
+        )?;
+        let value = &result["value"];
+        let error = value
+            .get("err")
+            .ok_or("the node simulated nothing")?
+            .clone();
+        let logs = value["logs"].as_array().into_iter().flatten();
+        Ok(Simulated {
+            error: (!error.is_null()).then_some(error),
+            logs: logs
+                .filter_map(|line| line.as_str().map(str::to_owned))
+                .collect(),
+        })
+    }
+
+    /// Sends `instructions` as one transaction that `signer` signs alone and
+    /// pays for, and waits until the cluster has confirmed it. Returns its
+    /// signature. A transaction that would fail isn't sent.
+    pub fn send(&self, instructions: &[Instruction], signer: &Keypair) -> Result<String> {
+        let latest = self.rpc.call(
+            "getLatestBlockhash",
+            &json!([{ "commitment": "confirmed" }]),
+        )?;
+        let blockhash = latest["value"]["blockhash"]
+            .as_str()
+            .and_then(|hash| hash.parse().ok())
+            .ok_or("the node named no blockhash")?;
+        let last_height = latest["value"]["lastValidBlockHeight"]
+            .as_u64()
+            .ok_or("the node named no last block height")?;
+        let transaction = signed(instructions, signer, blockhash)?;
+
+        let simulated = self.simulated(&transaction)?;
+        if let Some(error) = simulated.error {
+            return Err(format!(
+                "the transaction would fail with {error}, so it wasn't sent:\n  {}",
+                simulated.logs.join("\n  ")
+            )
+            .into());
+        }
+
+        let signature = transaction.signatures[0].to_string();
+        let sent = json!([encoded(&transaction)?, {
+            "encoding": "base64",
+            "skipPreflight": true,
+            "maxRetries": 0,
+        }]);
+        loop {
+            // The height comes before the status: a transaction that isn't
+            // there once its last block has passed never lands.
+            let height = self
+                .rpc
+                .call("getBlockHeight", &json!([{ "commitment": "confirmed" }]))?
+                .as_u64()
+                .ok_or("the node named no block height")?;
+            let statuses = self
+                .rpc
+                .call("getSignatureStatuses", &json!([[signature]]))?;
+            let status = &statuses["value"][0];
+            if !status["err"].is_null() {
+                return Err(format!("{signature} failed with {}", status["err"]).into());
+            }
+            if matches!(
+                status["confirmationStatus"].as_str(),
+                Some("confirmed" | "finalized")
+            ) {
+                self.landed
+                    .set(status["slot"].as_u64().ok_or("a status without a slot")?);
+                return Ok(signature);
+            }
+            if height > last_height {
+                return Err(format!("{signature} never landed: run the command again").into());
+            }
+            // The same transaction each time, which lands once at most. A
+            // node that turned one send away is asked again by the next.
+            let _ = self.rpc.call_once("sendTransaction", &sent);
+            sleep(POLL);
+        }
+    }
+}
+
+/// Whether a node of the cluster with the genesis hash `genesis` may be sent a
+/// transaction: devnet's, or any but mainnet's on this machine.
+fn may_be_sent_to(genesis: &str, local: bool) -> bool {
+    genesis == DEVNET_GENESIS_HASH
+        || (local && !genesis.is_empty() && genesis != MAINNET_GENESIS_HASH)
+}
+
+/// `instructions` in one transaction, paid for and signed by `signer`, which is
+/// the only signature that it may need.
+fn signed(instructions: &[Instruction], signer: &Keypair, blockhash: Hash) -> Result<Transaction> {
+    let message = Message::new_with_blockhash(instructions, Some(&signer.pubkey()), &blockhash);
+    if message.header.num_required_signatures != 1 {
+        return Err("the transaction needs a signature besides the payer's".into());
+    }
+    let signature = signer.sign_message(&bincode::serialize(&message)?);
+    Ok(Transaction {
+        signatures: vec![signature],
+        message,
+    })
+}
+
+/// `transaction` as a node takes it.
+fn encoded(transaction: &Transaction) -> Result<String> {
+    Ok(BASE64.encode(bincode::serialize(transaction)?))
 }
 
 /// A Piggy SOL Gang mint as mainnet holds it.
@@ -434,6 +645,20 @@ mod tests {
                 assert!(!error.contains(part), "`{part}` in `{error}`");
             }
         }
+    }
+
+    /// Whatever the endpoint is called, a mainnet node is sent nothing, and a
+    /// remote one has to serve devnet itself.
+    #[test]
+    fn only_devnet_or_a_local_cluster_is_sent_anything() {
+        for local in [false, true] {
+            assert!(may_be_sent_to(DEVNET_GENESIS_HASH, local));
+            assert!(!may_be_sent_to(MAINNET_GENESIS_HASH, local));
+            assert!(!may_be_sent_to("", local));
+        }
+        let another = "4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY";
+        assert!(may_be_sent_to(another, true));
+        assert!(!may_be_sent_to(another, false));
     }
 
     /// curl gets the endpoint's protocol and no other: an `https` endpoint
