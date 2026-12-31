@@ -12,7 +12,7 @@ use {
 };
 
 /// An RPC URL as a provider gives one out: the key is part of it.
-const RPC_URL: &str = "https://rpc.example.invalid/v2?api-key=the-secret-key";
+pub const RPC_URL: &str = "https://rpc.example.invalid/v2?api-key=the-secret-key";
 
 /// A Solana CLI that fails as the real one does when its node doesn't
 /// answer: with a message that names the node's URL. `STUB_FAILS` says which
@@ -52,10 +52,10 @@ esac
 "#;
 
 /// A directory of the test's own, which the test removes.
-struct Scratch(PathBuf);
+pub struct Scratch(pub PathBuf);
 
 impl Scratch {
-    fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         let path = std::env::temp_dir().join(format!("migration-{name}-{}", std::process::id()));
         // What an earlier run of the same process id left, if anything.
         let _ = std::fs::remove_dir_all(&path);
@@ -68,6 +68,12 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// Writes a stub of a command-line tool.
+pub fn write_executable(path: &Path, script: &str) {
+    std::fs::write(path, script).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// Runs `script` in a copy of the repository that has the script and the
@@ -86,9 +92,7 @@ fn run(script: &str, fails: &str) -> Output {
 
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    let stub = bin.join("solana");
-    std::fs::write(&stub, STUB).unwrap();
-    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&bin.join("solana"), STUB);
 
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     Command::new("bash")
@@ -101,14 +105,19 @@ fn run(script: &str, fails: &str) -> Output {
         .unwrap()
 }
 
-/// What the run printed, and that it failed without naming the RPC URL: not
-/// the key, not the host, and no URL at all.
-fn printed_without_the_url(output: &Output) -> String {
-    let printed = format!(
+/// What a run printed.
+pub fn printed(output: &Output) -> String {
+    format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
-    );
+    )
+}
+
+/// What the run printed, and that it failed without naming the RPC URL: not
+/// the key, not the host, and no URL at all.
+pub fn printed_without_the_url(output: &Output) -> String {
+    let printed = printed(output);
     assert!(
         !output.status.success(),
         "the script went through:\n{printed}"

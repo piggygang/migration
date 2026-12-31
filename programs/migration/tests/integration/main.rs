@@ -21,6 +21,7 @@
 )]
 
 mod core;
+mod deploy;
 mod documents;
 mod harness;
 mod interface;
