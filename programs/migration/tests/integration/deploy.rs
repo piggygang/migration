@@ -20,16 +20,23 @@ const DEPLOYER: &str = "Dep1oyer11111111111111111111111111111111111";
 const REVIEWED: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ANOTHER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
+/// Where the stub of git finds the public repository.
+const PUBLIC: &str = "state/github/piggygang/migration";
+
 /// What a whole run does, in order: each hash is read before the step that
 /// relies on it, and once more at the end.
 const WHOLE_RUN: [&str; 5] = ["build", "deploy", "read-hash", "hand-over", "read-hash"];
 
 /// The tools, by the name each is called with. A keypair is a file that holds
-/// its address. `$STATE` has the cluster: `authority` is the program's, and
-/// there is no program without it. The call that `fails` names fails as the
-/// real one does when its node doesn't answer, with the node's URL.
+/// its address, and a build is a file that holds its hash. `state` has the
+/// cluster: `authority` is the program's, and there is no program without it.
+/// The call that `fails` names fails as the real one does when its node
+/// doesn't answer, with the node's URL. `meanwhile` is the hash of a build
+/// that another run makes between this run's hash check and its deploy.
 const STUB: &str = r#"#!/usr/bin/env bash
 set -euo pipefail
+# Not from the environment, which the script keeps from git.
+STATE=$(cd "$(dirname "$0")/../state" && pwd)
 option() {
   local name=$1
   shift
@@ -47,10 +54,8 @@ if [[ -f $STATE/fails && $call == "$(<"$STATE/fails")"* ]]; then
   exit 1
 fi
 case $call in
-  "git -c credential.helper=")
-    # The script reads the public repository's main, which is here.
-    PATH=${PATH#*:} exec git fetch --quiet --no-tags "$STATE/public" main ;;
-  "git "*) PATH=${PATH#*:} exec git "$@" ;;
+  # GitHub is here.
+  "git "*) PATH=${PATH#*:} exec git -c "url.$STATE/github/.insteadOf=https://github.com/" "$@" ;;
   "docker info ") ;;
   "solana-keygen pubkey "*) cat "$2" ;;
   "solana-verify build "*)
@@ -58,15 +63,20 @@ case $call in
     for copy; do :; done
     [[ -f $copy/idls/migration.json ]]
     mkdir -p "$copy/target/deploy"
-    echo program >"$copy/target/deploy/migration.so" ;;
-  "solana-verify get-executable-hash "*) cat "$STATE/build-hash" ;;
+    cp "$STATE/build-hash" "$copy/target/deploy/migration.so" ;;
+  "solana-verify get-executable-hash "*) cat "$2" ;;
   "solana-verify --url "*) did read-hash; cat "$STATE/hash" ;;
   "solana --version ") echo "solana-cli $(sed -n 's/^solana_version = "\(.*\)"$/\1/p' Anchor.toml)" ;;
   "solana genesis-hash "*) cat "$STATE/genesis" ;;
   "solana find-program-derived-address "*) echo "De1egate11111111111111111111111111111111111 255" ;;
   "solana account "*) cat "$STATE/collection" ;;
   "solana rent "*) echo '{"rentExemptMinimumLamports": 1000000}' ;;
-  "solana balance "*) echo "$(<"$STATE/balance") lamports" ;;
+  "solana balance "*)
+    if [[ -f $STATE/meanwhile ]]; then
+      mv "$STATE/meanwhile" "$STATE/build-hash"
+      bash scripts/deploy-mainnet.sh --commit "$(git rev-parse HEAD)" --hash "$(<"$STATE/build-hash")" --dry-run >&2
+    fi
+    echo "$(<"$STATE/balance") lamports" ;;
   "solana program show")
     if [[ ! -f $STATE/authority ]]; then
       echo "Error: Unable to find the account $3" >&2
@@ -75,9 +85,9 @@ case $call in
     echo "{\"authority\": \"$(<"$STATE/authority")\"}" ;;
   "solana program deploy")
     did deploy
-    [[ -f $3 ]]
-    cat "$(option --upgrade-authority "$@")" >"$STATE/authority"
-    cp "$STATE/lands" "$STATE/hash" ;;
+    cp "$3" "$STATE/hash"
+    [[ ! -f $STATE/lands ]] || cp "$STATE/lands" "$STATE/hash"
+    cat "$(option --upgrade-authority "$@")" >"$STATE/authority" ;;
   "solana program set-upgrade-authority")
     did hand-over
     [[ $(cat "$(option --upgrade-authority "$@")") == "$(<"$STATE/authority")" ]]
@@ -135,10 +145,9 @@ impl Deploy {
         for tool in ["docker", "git", "solana", "solana-keygen", "solana-verify"] {
             write_executable(&deploy.path("bin").join(tool), STUB);
         }
-        deploy.git(&["clone", "--quiet", "--bare", ".", "state/public"]);
+        deploy.git(&["clone", "--quiet", "--bare", ".", PUBLIC]);
         deploy.set("genesis", MAINNET);
         deploy.set("build-hash", REVIEWED);
-        deploy.set("lands", REVIEWED);
         deploy.set("balance", "3000000000");
         deploy.set("deployer", DEPLOYER);
         deploy.set("program", &migration::ID.to_string());
@@ -205,7 +214,6 @@ impl Deploy {
         command
             .arg(self.path("scripts/deploy-mainnet.sh"))
             .env("PATH", path)
-            .env("STATE", self.path("state"))
             .env("MAINNET_RPC_URL", RPC_URL)
             .env("MIGRATION_MAINNET_DEPLOYER", self.path("state/deployer"))
             .env("MIGRATION_PROGRAM_KEYPAIR", self.path("state/program"))
@@ -319,12 +327,43 @@ fn a_deploy_that_isnt_the_reviewed_one_sends_nothing() {
     }
     deploy.unset("authority");
 
-    // A commit that isn't on the public main, and a repository that isn't
-    // public.
-    let (did, output) = deploy.run_for(&deploy.new_commit(), &[]);
-    assert!(printed_without_the_url(&output).contains("isn't on the public repository's main"));
-    assert!(did.is_empty(), "{did:?}");
-    std::fs::rename(deploy.path("state/public"), deploy.path("state/private")).unwrap();
+    // An RPC URL that would send its key in the clear, before anything asks
+    // the node.
+    deploy.set("fails", "solana genesis-hash");
+    for url in [
+        "http://rpc.example.invalid/v2?api-key=the-secret-key",
+        "http://localhost.example.invalid/?api-key=the-secret-key",
+        "http://127.0.0.1:8899@rpc.example.invalid/the-secret-key",
+    ] {
+        let output = deploy
+            .command()
+            .args(["--commit", &deploy.commit, "--hash", REVIEWED])
+            .env("MAINNET_RPC_URL", url)
+            .output()
+            .unwrap();
+        assert!(printed_without_the_url(&output).contains("MAINNET_RPC_URL has to be https"));
+    }
+    deploy.unset("fails");
+
+    // A commit that isn't on the public main, also when this checkout's git
+    // settings lead to a mirror that has it.
+    let unreviewed = deploy.new_commit();
+    deploy.git(&["clone", "--quiet", "--bare", ".", "state/mirror"]);
+    for mirrored in [false, true] {
+        if mirrored {
+            let mirror = format!("url.{}.insteadOf", deploy.path("state/mirror").display());
+            deploy.git(&["config", &mirror, "https://github.com/piggygang/migration"]);
+        }
+        let (did, output) = deploy.run_for(&unreviewed, &[]);
+        let printed = printed_without_the_url(&output);
+        assert!(
+            printed.contains("isn't on the public repository's main"),
+            "{printed}"
+        );
+        assert!(did.is_empty(), "{did:?}");
+    }
+    // A repository that isn't public.
+    std::fs::rename(deploy.path(PUBLIC), deploy.path("state/private")).unwrap();
     let (did, output) = deploy.run(&[]);
     let printed = printed(&output);
     assert!(!output.status.success());
@@ -365,6 +404,22 @@ fn another_build_on_mainnet_is_never_handed_over() {
     deploy.refuse("and the reviewed build has");
     deploy.set("authority", &vault());
     deploy.refuse("and the reviewed build has");
+}
+
+/// The build that is deployed is the one whose hash was checked, whatever
+/// another run in the same checkout builds in between. No run leaves its
+/// build behind.
+#[test]
+fn another_run_never_changes_what_is_deployed() {
+    let deploy = Deploy::new("two-runs");
+    deploy.set("meanwhile", ANOTHER);
+    let (did, output) = deploy.run(&[]);
+    went_through(&output);
+    assert_eq!(did[..2], ["build", "build"]);
+    assert_eq!(did[2..], WHOLE_RUN[1..]);
+    assert_eq!(deploy.authority(), Some(vault()));
+    let left = std::fs::read_dir(deploy.path("target")).unwrap().count();
+    assert_eq!(left, 0);
 }
 
 /// A run that stopped goes on where it stopped, and no failure prints the RPC

@@ -44,7 +44,11 @@ The dry run builds and runs every check, and sends nothing. The other one goes o
 4. It hands the upgrade authority to the vault. Nobody but the vault can undo this.
 5. It reads the authority and the hash back, and prints the addresses, the commit and the hash.
 
-**If it stops,** run it again with the same arguments: it goes on where it stopped. Only a deploy that stops halfway starts over. It leaves its buffer with the rent in it, so get that back first: `solana program close --buffers`, with the deployer's keypair.
+**If it stops,** run it again with the same arguments: it goes on where it stopped. Only a deploy that stops halfway starts over. It leaves its buffer with the rent in it, so get that back first:
+
+```sh
+solana program close --buffers --url "$MAINNET_RPC_URL" --keypair ~/.config/solana/piggygang/migration-deployer-mainnet.json
+```
 
 **If mainnet has another hash,** the program stays with the deployer, and the script never hands it over.
 
@@ -59,8 +63,10 @@ The dry run builds and runs every check, and sends nothing. The other one goes o
   solana-verify build --library-name migration --arch v3
   solana-verify get-executable-hash target/deploy/migration.so
   solana-verify get-program-hash <program> -u https://api.mainnet-beta.solana.com
-  solana program show <program> -u https://api.mainnet-beta.solana.com   # Authority: the vault
+  solana program show <program> -u https://api.mainnet-beta.solana.com --buffer-authority 5TGLde2XyVtvhhYCMmPtW9hno19teP9a6p9PKFSTqM92
   ```
+
+  The two hashes are the same, and the last command's `Authority` is the vault. Its `--buffer-authority` changes nothing in the answer: without it, the CLI wants a keypair on the machine even to read.
 
 - The deployer's key and the program's have no power left. An upgrade is a transaction of the vault's, which this script doesn't make.
 - Migrations stay closed until the vault names the program's delegate address on the collection ([README](../README.md#opening-and-closing-migrations)).

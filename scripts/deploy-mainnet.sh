@@ -15,7 +15,8 @@
 # again with the same arguments, and once the vault has the program a run only
 # reads.
 #
-# It builds in a copy of the commit, target/mainnet, whatever is checked out.
+# It builds the commit as the public repository has it, whatever is checked
+# out, in a directory of the run's own under target.
 #
 # Keys stay outside the repository (README, "Keys"). Override the defaults
 # with:
@@ -69,11 +70,14 @@ keys=$HOME/.config/solana/piggygang
 deployer=${MIGRATION_MAINNET_DEPLOYER:-$keys/migration-deployer-mainnet.json}
 program_keypair=${MIGRATION_PROGRAM_KEYPAIR:-$keys/migration-program-mainnet.json}
 rpc_url=${MAINNET_RPC_URL:-https://api.mainnet-beta.solana.com}
+# A key in the URL never crosses the network in the clear, and this is before
+# the first request.
+local_url='^http://(localhost|127\.0\.0\.1)(:[0-9]+)?/?$'
+[[ $rpc_url =~ ^https:// || $rpc_url =~ $local_url ]] ||
+  die "MAINNET_RPC_URL has to be https, or http to this machine"
 compute_unit_price=${COMPUTE_UNIT_PRICE:-50000}
 [[ $compute_unit_price =~ ^(0|[1-9][0-9]*)$ ]] || die "COMPUTE_UNIT_PRICE is a whole number"
 retry_seconds=${RETRY_SECONDS:-2}
-build=target/mainnet
-binary=$build/target/deploy/migration.so
 mainnet_genesis_hash=5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d
 devnet_genesis_hash=EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG
 
@@ -84,9 +88,12 @@ done
 # Runs a command that is given the RPC URL. The Solana CLI and solana-verify
 # name the whole URL in some of their errors: their messages are printed with
 # every URL taken out, and what they write to stdout is the caller's.
-errors=$(mktemp)
-message=$(mktemp)
-trap 'rm -f "$errors" "$message"' EXIT
+scratch=$(mktemp -d)
+errors=$scratch/errors
+message=$scratch/message
+build=
+# On Linux, what Docker built is root's and stays.
+trap 'rm -rf "$scratch" ${build:+"$build"} 2>/dev/null || true' EXIT
 rpc() {
   local status=0
   "$@" 2>"$errors" || status=$?
@@ -105,20 +112,28 @@ case $genesis in
   "$mainnet_genesis_hash") cluster=mainnet ;;
   "$devnet_genesis_hash") die "the RPC node serves devnet" ;;
   *)
-    [[ $rpc_url =~ ^http://(localhost|127\.0\.0\.1)(:[0-9]+)?/?$ ]] ||
+    [[ $rpc_url =~ $local_url ]] ||
       die "the RPC node doesn't serve mainnet"
     cluster="a validator on this machine"
     ;;
 esac
 
+# The repository that has the commit.
+source=.
 if [[ $cluster == mainnet ]]; then
   # Anyone has to be able to build what mainnet runs, so the commit is on the
-  # public repository's main. Read without this machine's git settings, whose
-  # credentials would find a private repository too.
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-    git -c credential.helper= fetch --quiet --no-tags "$repository" main ||
+  # public repository's main, and is built as that has it. It is read into a
+  # repository of its own, without this machine's credentials and git
+  # settings, or this checkout's: those could lead to a private repository or
+  # to a mirror.
+  source=$scratch/public
+  anonymous_git() {
+    env -i PATH="$PATH" HOME="$scratch" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git "$@"
+  }
+  anonymous_git init --quiet --bare "$source"
+  anonymous_git -C "$source" fetch --quiet --no-tags "$repository" main ||
     die "could not read $repository without signing in: is it public?"
-  git merge-base --is-ancestor "$commit" FETCH_HEAD 2>/dev/null ||
+  anonymous_git -C "$source" merge-base --is-ancestor "$commit" FETCH_HEAD 2>/dev/null ||
     die "$commit isn't on the public repository's main"
 
   # The hand-over is for good, so the vault has to be the collection's root
@@ -135,7 +150,7 @@ else
 fi
 
 # The address the commit's build runs at, which its tests hold the IDL to.
-program=$(git show "$commit:idls/migration.json" | jq -er .address) ||
+program=$(git -C "$source" show "$commit:idls/migration.json" | jq -er .address) ||
   die "could not read the program's address at $commit"
 delegate=$(solana find-program-derived-address "$program" string:delegate | awk '{ print $1 }')
 [[ -n $delegate ]] || die "could not derive the delegate address of $program"
@@ -214,10 +229,13 @@ esac
 if [[ -z $authority ]]; then
   docker info >/dev/null 2>&1 || die "Docker is not running"
   echo "Building ${commit:0:7} for mainnet in Docker, which takes some minutes..."
-  rm -rf "$build"
-  mkdir -p "$build"
-  git archive "$commit" | tar -xf - -C "$build"
-  solana-verify build --library-name migration --arch v3 "$PWD/$build"
+  # A directory of this run's own: another run, for another commit, would
+  # otherwise put its build in the place of the one checked here.
+  mkdir -p target
+  build=$(mktemp -d "$PWD/target/mainnet.XXXXXX")
+  binary=$build/target/deploy/migration.so
+  git -C "$source" archive "$commit" | tar -xf - -C "$build"
+  solana-verify build --library-name migration --arch v3 "$build"
   hash=$(solana-verify get-executable-hash "$binary")
   [[ $hash == "$reviewed_hash" ]] ||
     die "the build of $commit has the hash $hash, and the reviewed build has $reviewed_hash"
