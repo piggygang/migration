@@ -22,6 +22,7 @@ This repository is the Anchor program behind Piggy Migration. It has one instruc
 - [CI](#ci)
 - [Verified build](#verified-build)
 - [Devnet](#devnet)
+- [Mainnet](#mainnet)
 - [Program ID](#program-id)
 - [Keys](#keys)
 - [Dependencies](#dependencies)
@@ -184,6 +185,10 @@ solana-verify get-program-hash <program id> -u <cluster>
 
 `target/deploy` has one build at a time, so run `anchor build --ignore-keys` again before mainnet's tests.
 
+## Mainnet
+
+`scripts/deploy-mainnet.sh` puts the reviewed build on mainnet and hands its upgrade authority to the Squads vault. It takes the reviewed commit and the reviewed build's hash, and stops unless the build has that hash, and again unless the program on mainnet has it before the hand-over. [docs/mainnet.md](docs/mainnet.md) has what has to be there first, and the steps.
+
 ## Program ID
 
 The program's address is in one file, [`programs/migration/src/cluster.rs`](programs/migration/src/cluster.rs), with everything else that differs from one cluster to the next: the collection, the mint table and where the new piggies' metadata is.
@@ -209,7 +214,8 @@ git config core.hooksPath .githooks   # once per clone; needs gitleaks
 | Key | Needed for |
 | --- | --- |
 | The program's own key, one for each cluster | The first deploy to the cluster only. After that the address is permanent, and only the upgrade authority can change the program |
-| The upgrade authority | Every deploy. It is the collection's root: on mainnet the Squads vault, from the first day, and on devnet the test collection's key |
+| A deployer's, on mainnet | The first deploy: it pays, and has the upgrade authority for the minutes until the script hands it to the vault |
+| The upgrade authority | Every deploy but mainnet's first. It is the collection's root: on mainnet the Squads vault, from the day of the first deploy, and on devnet the test collection's key |
 
 The program holds no key and asks for none: a migration is signed by its holder alone.
 
@@ -236,8 +242,9 @@ programs/migration/
 idls/migration.json             the IDL of record, and migration-devnet.json devnet's
 scripts/table/                  the tool that builds and checks the table, and the one that sets devnet up
 scripts/deploy-devnet.sh        the devnet deploy
+scripts/deploy-mainnet.sh       the mainnet deploy, and the hand-over to the vault
 scripts/*.sh                    fetch and dump the fixtures, the license check, the secret scan's test
-docs/                           the design, the instruction, the table, devnet, the tests
+docs/                           the design, the instruction, the table, devnet, mainnet, the tests
 ```
 
 ## Further reading
@@ -246,6 +253,7 @@ docs/                           the design, the instruction, the table, devnet, 
 - [docs/migrate.md](docs/migrate.md): the instruction as built
 - [docs/table.md](docs/table.md): the mint table
 - [docs/devnet.md](docs/devnet.md): the program on devnet, and how to set it up
+- [docs/mainnet.md](docs/mainnet.md): the mainnet deploy, and who can change the program after it
 - [docs/tests.md](docs/tests.md): what the tests prove
 - [SECURITY.md](SECURITY.md): how to report a vulnerability
 

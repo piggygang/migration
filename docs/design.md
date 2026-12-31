@@ -133,7 +133,7 @@ The order is the safety rule: **the delegate comes last**. Until then the progra
 
 **The devnet build differs in one file:** program address, collection, mint table and metadata base. Devnet's test piggies come from a pool minted in advance, so they can be listed. A refill means rebuilding the devnet table. Each cluster has its own program address, so a devnet build put at the mainnet address refuses every call.
 
-[Built: [devnet.md](devnet.md) has the devnet build, its test piggies and the steps. The metadata base is the same on both clusters.]
+[Built: [devnet.md](devnet.md) has the devnet build, its test piggies and the steps. The metadata base is the same on both clusters. [mainnet.md](mainnet.md) has steps 4 and 5.]
 
 ## 9. What the tests must prove
 
