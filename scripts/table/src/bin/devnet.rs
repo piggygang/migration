@@ -11,7 +11,7 @@ use {
         table::{hex, Row, Table},
         Result,
     },
-    mpl_core::{types::UpdateAuthority, Asset, AuthorityType, Collection},
+    mpl_core::{errors::MplCoreError, types::UpdateAuthority, Asset, AuthorityType, Collection},
     solana_keypair::Keypair,
     solana_pubkey::Pubkey,
     solana_signer::Signer,
@@ -28,7 +28,7 @@ Sets the migration program up on devnet, and tries it.
   devnet check
       Reads devnet and sends nothing: the program is there, it is the test
       collection's one update delegate, and the app's old key can't create.
-      Prints which test piggies are live, and whose.
+      Prints which test piggies are live, burned or not minted.
 
   devnet mint --root <keypair> --owner <address>
       Mints every test piggy that isn't there yet to the owner, and gives the
@@ -57,7 +57,7 @@ const PUBLIC_RPC: &str = "https://api.devnet.solana.com";
 const OWNER_LAMPORTS: u64 = 20_000_000;
 const OWNER_LOW: u64 = 5_000_000;
 /// mpl-core's `NoApprovals`: the signer has no say over the collection.
-const NO_APPROVALS: u64 = 26;
+const NO_APPROVALS: u64 = MplCoreError::NoApprovals as u64;
 /// What the program is built with: mainnet's table has the art and the
 /// original of each test piggy, and devnet's the test piggies.
 const MAINNET_CSV: &str = include_str!("../../../../programs/migration/table/mainnet.csv");

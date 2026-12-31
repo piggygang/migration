@@ -26,7 +26,7 @@ use {
         devnet::{self, APP_KEY, COLLECTION, PIGGIES, PROGRAM, ROOT},
         table::Table,
     },
-    mpl_core::types::UpdateAuthority,
+    mpl_core::{errors::MplCoreError, types::UpdateAuthority},
     serde_json::Value,
     solana_account::Account,
     solana_keypair::Keypair,
@@ -36,7 +36,7 @@ use {
 };
 
 /// mpl-core's `NoApprovals`: the signer has no say over the collection.
-const NO_APPROVALS: u32 = 26;
+const NO_APPROVALS: u32 = MplCoreError::NoApprovals as u32;
 /// What the root pays for all of the test piggies: their accounts' rent, Token
 /// Metadata's fees and the transactions' (docs/devnet.md).
 const MINTING_LAMPORTS: u64 = 542_958_000;
@@ -70,7 +70,7 @@ fn try_send_as(
     let message = Message::new_with_blockhash(instructions, Some(&payer), &blockhash);
     assert_eq!(message.header.num_required_signatures, signatures);
     let bytes = wire_size(&message);
-    assert!(bytes <= MAX_TRANSACTION_BYTES, "{bytes} bytes");
+    assert!(bytes <= MAX_TRANSACTION_BYTES);
 
     test.svm = std::mem::take(&mut test.svm).with_sigverify(false);
     let result = test
@@ -118,12 +118,20 @@ fn held(piggy: &devnet::Piggy, owner: &Pubkey) -> piggies::Piggy {
     }
 }
 
+/// A nonce as the app and the tool draw one: at random. It picks the new
+/// piggy's address and nothing else, so no test depends on which it is.
+fn draw_nonce() -> u64 {
+    let random = Keypair::new().pubkey().to_bytes();
+    u64::from_le_bytes(random[..8].try_into().unwrap())
+}
+
 /// Devnet with migrations open, and a holder with test piggies #1 and #2.
 struct Open {
     test: Test,
     holder: Keypair,
     burn: devnet::Piggy,
     upgrade: devnet::Piggy,
+    nonce: u64,
 }
 
 fn open() -> Open {
@@ -138,14 +146,16 @@ fn open() -> Open {
         holder,
         burn,
         upgrade,
+        nonce: draw_nonce(),
     }
 }
 
 impl Open {
     /// The holder's migration as the tool sends it: one instruction, which
     /// the holder signs alone and pays for.
-    fn migrate(&mut self, nonce: u64) -> Result<Sent, Box<FailedTransactionMetadata>> {
-        let instruction = devnet::migrate(self.holder.pubkey(), &self.burn, &self.upgrade, nonce);
+    fn migrate(&mut self) -> Result<Sent, Box<FailedTransactionMetadata>> {
+        let instruction =
+            devnet::migrate(self.holder.pubkey(), &self.burn, &self.upgrade, self.nonce);
         let holder = self.holder.insecure_clone();
         self.test.try_send_paid_by(&holder, &[instruction], &[])
     }
@@ -154,8 +164,8 @@ impl Open {
     /// holds it to having changed nothing.
     fn refuse(&mut self, burn: &piggies::Piggy, upgrade: &piggies::Piggy, error: u32) {
         let holder = self.holder.insecure_clone();
-        let instruction = harness::migrate(holder.pubkey(), burn, upgrade, 1);
-        let mut addresses = vec![COLLECTION, harness::asset(&upgrade.mint, 1)];
+        let instruction = harness::migrate(holder.pubkey(), burn, upgrade, self.nonce);
+        let mut addresses = vec![COLLECTION, harness::asset(&upgrade.mint, self.nonce)];
         addresses.extend(burn.accounts());
         addresses.extend(upgrade.accounts());
         let before = self.test.snapshot(&addresses);
@@ -165,6 +175,13 @@ impl Open {
             .unwrap_err();
         assert_eq!(custom_error(&failed), error);
         assert_eq!(failed_program(&failed), PROGRAM);
+        // A burn before the refusal would be undone with it, and leave no
+        // other trace than the call.
+        assert!(
+            failed.meta.inner_instructions.iter().all(Vec::is_empty),
+            "the program called another before it refused:\n{}",
+            failed.meta.pretty_logs()
+        );
         assert_eq!(self.test.snapshot(&addresses), before);
     }
 }
@@ -190,7 +207,7 @@ fn the_tool_and_the_build_agree() {
     let holder = Pubkey::new_unique();
     let [burn, upgrade] =
         [mints[0], mints[1]].map(|(number, mint)| devnet::Piggy::new(number, mint));
-    let nonce = 0x0102_0304_0506_0708;
+    let nonce = draw_nonce();
     assert_eq!(
         devnet::migrate(holder, &burn, &upgrade, nonce),
         harness::migrate(
@@ -269,7 +286,8 @@ fn the_devnet_build_refuses_every_call_at_mainnets_address() {
         .add_program(address, &read("target/deploy/migration.so"))
         .unwrap();
 
-    let mut instruction = devnet::migrate(open.holder.pubkey(), &open.burn, &open.upgrade, 1);
+    let mut instruction =
+        devnet::migrate(open.holder.pubkey(), &open.burn, &open.upgrade, open.nonce);
     instruction.program_id = address;
     let holder = open.holder.insecure_clone();
     let failed = open
@@ -282,7 +300,7 @@ fn the_devnet_build_refuses_every_call_at_mainnets_address() {
     );
     assert_eq!(failed_program(&failed), address);
     // The same call at the program's own address goes through.
-    open.migrate(1).unwrap();
+    open.migrate().unwrap();
 }
 
 /// Every test piggy, minted by the root alone: an NFT like the Piggy SOL Gang
@@ -365,13 +383,13 @@ fn opening_takes_the_apps_key_off_the_collection() {
 fn a_holder_alone_migrates_two_test_piggies() {
     let mut open = open();
     let minted = core::collection(&open.test).base.num_minted;
-    open.migrate(7).unwrap();
+    open.migrate().unwrap();
 
     let holder = open.holder.pubkey();
     for piggy in [&open.burn, &open.upgrade] {
         assert!(is_burned(&open.test, &held(piggy, &holder)));
     }
-    let new = core::asset_at(&open.test, &devnet::asset(&open.upgrade, 7)).unwrap();
+    let new = core::asset_at(&open.test, &devnet::asset(&open.upgrade, open.nonce)).unwrap();
     assert_eq!(new.base.owner, holder);
     assert_eq!(
         new.base.update_authority,
@@ -394,7 +412,7 @@ fn migrations_close_and_open_again() {
     send_as_root(&mut open.test, &[devnet::close()]);
     assert!(core::delegates(&open.test).is_none());
 
-    let failed = open.migrate(1).unwrap_err();
+    let failed = open.migrate().unwrap_err();
     assert_eq!(custom_error(&failed), NO_APPROVALS);
     assert_eq!(failed_program(&failed), mpl_core::ID);
     let holder = open.holder.pubkey();
@@ -404,7 +422,7 @@ fn migrations_close_and_open_again() {
 
     send_as_root(&mut open.test, &[devnet::open(false)]);
     assert_eq!(core::delegates(&open.test).unwrap(), [devnet::delegate()]);
-    open.migrate(1).unwrap();
+    open.migrate().unwrap();
 }
 
 /// Mainnet's own piggies are nobody's on devnet: the table there lists other
@@ -442,7 +460,7 @@ fn a_number_without_a_test_piggy_is_refused() {
     open.test.svm.set_account(blank, account).unwrap();
     nobody.mint = Pubkey::default();
     nobody.token = blank;
-    let instruction = harness::migrate(holder, &nobody, &upgrade, 1);
+    let instruction = harness::migrate(holder, &nobody, &upgrade, open.nonce);
     let key = open.holder.insecure_clone();
     let failed = open
         .test
